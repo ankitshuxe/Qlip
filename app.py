@@ -11,6 +11,12 @@ import yt_dlp
 from yt_dlp.networking.impersonate import ImpersonateTarget
 
 app = Flask(__name__)
+from flask import send_from_directory
+
+@app.route('/assets/<path:filename>')
+def serve_assets(filename):
+    return send_from_directory('assets', filename)
+
 app.config['SECRET_KEY'] = 'super-secret-qlip-key'
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///users.db'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
