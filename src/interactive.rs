@@ -10,7 +10,7 @@ use crate::shorts::{run_shorts_clipper, ShortsOptions};
 use crate::time_util::{format_seconds, parse_clip_range, parse_duration_str};
 use anyhow::Result;
 use console::style;
-use dialoguer::{theme::ColorfulTheme, Confirm, Input, Select};
+use dialoguer::{theme::ColorfulTheme, Input, Select};
 use indicatif::{ProgressBar, ProgressStyle};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -138,15 +138,12 @@ fn prompt_retry_cookies(theme: &ColorfulTheme, dpapi_hit: bool) -> Result<Cookie
         );
     }
     let choices = vec![
-        "📄 Use a cookies.txt file (recommended for Chrome/Edge)",
+        "📄 Use a cookies.txt file (best for Chrome/Edge on Windows)",
         "🦊 firefox (works directly, no Windows DPAPI lock)",
-        "brave",
-        "chrome",
-        "edge",
         "Cancel",
     ];
     let idx = Select::with_theme(theme)
-        .with_prompt("Retry using")
+        .with_prompt("Choose once — Qlip will always remember it")
         .items(&choices)
         .default(0)
         .interact()?;
@@ -156,9 +153,6 @@ fn prompt_retry_cookies(theme: &ColorfulTheme, dpapi_hit: bool) -> Result<Cookie
             None => Ok(CookieChoice::Cancel),
         },
         1 => Ok(CookieChoice::Browser("firefox".to_string())),
-        2 => Ok(CookieChoice::Browser("brave".to_string())),
-        3 => Ok(CookieChoice::Browser("chrome".to_string())),
-        4 => Ok(CookieChoice::Browser("edge".to_string())),
         _ => Ok(CookieChoice::Cancel),
     }
 }
@@ -337,9 +331,9 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
                 changed = true;
             }
             4 => {
-                let browsers = vec!["none", "chrome", "edge", "firefox", "brave"];
+                let browsers = vec!["none", "firefox"];
                 let idx = Select::with_theme(&theme)
-                    .with_prompt("Default browser for cookies")
+                    .with_prompt("Default browser for cookies (Chrome/Edge: use cookies.txt)")
                     .items(&browsers)
                     .default(0)
                     .interact()?;
@@ -649,7 +643,7 @@ fn execute_intent(
 
 fn run_download_with_retry(
     mut opts: DownloadOptions,
-    cfg: &QlipConfig,
+    cfg: &mut QlipConfig,
     theme: &ColorfulTheme,
 ) -> Result<()> {
     if let Err(err) = run_download(&opts, cfg) {
@@ -661,10 +655,26 @@ fn run_download_with_retry(
         if dpapi || bot {
             match prompt_retry_cookies(theme, dpapi)? {
                 CookieChoice::File(p) => {
+                    cfg.default_cookies_file = Some(p.clone());
+                    cfg.default_cookies_browser = None;
+                    let _ = save_config(cfg);
+                    println!(
+                        "  {} Remembered cookies.txt in settings.",
+                        style("✓").green().bold()
+                    );
                     opts.cookies_file = Some(p);
+                    opts.cookies_browser = None;
                     return run_download(&opts, cfg);
                 }
                 CookieChoice::Browser(b) => {
+                    cfg.default_cookies_browser = Some(b.clone());
+                    cfg.default_cookies_file = None;
+                    let _ = save_config(cfg);
+                    println!(
+                        "  {} Remembered `{}` cookies in settings.",
+                        style("✓").green().bold(),
+                        b
+                    );
                     opts.cookies_browser = Some(b);
                     opts.cookies_file = None;
                     return run_download(&opts, cfg);
@@ -783,26 +793,26 @@ fn run_visual_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> Resu
                     match prompt_retry_cookies(&theme, dpapi)? {
                         CookieChoice::File(p) => {
                             cookies_file = Some(p.clone());
-                            if Confirm::with_theme(&theme)
-                                .with_prompt("Save this cookies.txt as your default?")
-                                .default(true)
-                                .interact()?
-                            {
-                                cfg.default_cookies_file = Some(p);
-                                let _ = save_config(cfg);
-                            }
+                            cookies_browser = None;
+                            cfg.default_cookies_file = Some(p);
+                            cfg.default_cookies_browser = None;
+                            let _ = save_config(cfg);
+                            println!(
+                                "  {} Remembered cookies.txt in settings.",
+                                style("✓").green().bold()
+                            );
                         }
                         CookieChoice::Browser(b) => {
                             cookies_browser = Some(b.clone());
                             cookies_file = None;
-                            if Confirm::with_theme(&theme)
-                                .with_prompt(format!("Save `{}` as your default cookies browser?", b))
-                                .default(true)
-                                .interact()?
-                            {
-                                cfg.default_cookies_browser = Some(b);
-                                let _ = save_config(cfg);
-                            }
+                            cfg.default_cookies_browser = Some(b.clone());
+                            cfg.default_cookies_file = None;
+                            let _ = save_config(cfg);
+                            println!(
+                                "  {} Remembered `{}` cookies in settings.",
+                                style("✓").green().bold(),
+                                b
+                            );
                         }
                         CookieChoice::Cancel => return Err(err),
                     }
