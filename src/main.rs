@@ -5,10 +5,11 @@ mod runner;
 mod time_util;
 
 use anyhow::Result;
-use clap::{Args, Parser, Subcommand};
-use config::{config_file_path, load_config, save_config, QlipConfig};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use config::{load_config, pick_folder_dialog, save_config, QlipConfig};
 use console::style;
-use runner::{check_ffmpeg, fetch_info, find_binary, run_download, DownloadOptions};
+use interactive::{print_settings, run_interactive, run_settings_menu};
+use runner::{check_ffmpeg, check_ffprobe, fetch_info, find_binary, require_yt_dlp, run_download, DownloadOptions};
 use std::path::PathBuf;
 use std::process::Command;
 use time_util::{format_seconds, parse_clip_range, parse_duration_str};
@@ -17,14 +18,14 @@ use time_util::{format_seconds, parse_clip_range, parse_duration_str};
 #[command(
     name = "qlip",
     version,
-    about = "CMD-native CLI to download and clip YouTube, YouTube Live, Twitch Live, Instagram, and more.",
+    about = "Easy CLI to download, clip, and grab thumbnails from YouTube, Shorts, YT Live, Twitch Live, Instagram, and more.",
     args_conflicts_with_subcommands = true
 )]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
 
-    /// Direct URL shorthand (same as `qlip dl <URL>`)
+    /// Direct URL shorthand (same as `qlip get <URL>`)
     #[arg(value_name = "URL")]
     url: Option<String>,
 
@@ -32,10 +33,114 @@ struct Cli {
     dl_flags: DlFlags,
 }
 
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum ThumbFormat {
+    /// Original highest-resolution thumbnail (no lossy re-encode)
+    Best,
+    /// Lossless PNG
+    Png,
+    /// JPEG
+    Jpg,
+    /// WebP
+    Webp,
+}
+
+impl ThumbFormat {
+    fn as_str(self) -> &'static str {
+        match self {
+            ThumbFormat::Best => "best",
+            ThumbFormat::Png => "png",
+            ThumbFormat::Jpg => "jpg",
+            ThumbFormat::Webp => "webp",
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Commands {
-    /// Download or clip a video / livestream / audio
-    Dl(DlArgs),
+    /// Download a video, audio (MP3), or livestream
+    #[command(visible_alias = "dl", alias = "download")]
+    Get(DlArgs),
+
+    /// Clip a specific time range from a video (saves to your Clips folder)
+    Clip {
+        /// Media URL
+        url: String,
+        /// Time range to clip (START-END, e.g. 0:10-0:30 or 00:01:20-00:02:45)
+        #[arg(short = 'r', long = "range", alias = "clip")]
+        range: String,
+        /// Quality: best, 2160p, 1440p, 1080p, 720p, 480p, 360p, or mp3
+        #[arg(short, long)]
+        quality: Option<String>,
+        /// Output directory (defaults to your Clips folder in settings)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Custom output filename (without extension)
+        #[arg(short = 'n', long)]
+        name: Option<String>,
+        /// Browser to read cookies from (chrome, edge, firefox, brave)
+        #[arg(long)]
+        cookies: Option<String>,
+        /// Also save the highest-quality thumbnail
+        #[arg(short = 't', long)]
+        thumbnail: bool,
+        /// Thumbnail format: best, png, jpg, or webp
+        #[arg(long, value_enum)]
+        thumb_format: Option<ThumbFormat>,
+        /// Faster stream-copy clip (skips keyframe re-encoding)
+        #[arg(long)]
+        fast_cut: bool,
+    },
+
+    /// Download the highest-quality thumbnail only
+    Thumb {
+        /// Media URL
+        url: String,
+        /// Output directory (defaults to your Downloads folder in settings)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Custom output filename (without extension)
+        #[arg(short = 'n', long)]
+        name: Option<String>,
+        /// Thumbnail format: best (original highest quality), png, jpg, or webp
+        #[arg(short, long, value_enum)]
+        format: Option<ThumbFormat>,
+        /// Browser to read cookies from (chrome, edge, firefox, brave)
+        #[arg(long)]
+        cookies: Option<String>,
+    },
+
+    /// Easy settings menu (pick save folders, quality, cookies, check setup, updates)
+    #[command(visible_alias = "config")]
+    Settings {
+        /// Show current settings without opening the menu
+        #[arg(long)]
+        show: bool,
+        /// Set default Downloads folder
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Set default Clips folder (where clipped videos are saved)
+        #[arg(long)]
+        clips_output: Option<PathBuf>,
+        /// Open Windows folder picker to choose Downloads folder
+        #[arg(long)]
+        pick_output: bool,
+        /// Open Windows folder picker to choose Clips folder
+        #[arg(long)]
+        pick_clips: bool,
+        /// Set default quality (e.g. best, 1080p, 720p, mp3)
+        #[arg(short, long)]
+        quality: Option<String>,
+        /// Set default browser for cookies (e.g. chrome, edge, none)
+        #[arg(long)]
+        cookies: Option<String>,
+        /// Set default thumbnail format (best, png, jpg, webp)
+        #[arg(long, value_enum)]
+        thumb_format: Option<ThumbFormat>,
+        /// Reset all settings to defaults
+        #[arg(long)]
+        reset: bool,
+    },
 
     /// Inspect video or stream metadata and available qualities
     Info {
@@ -46,27 +151,11 @@ enum Commands {
         cookies: Option<String>,
     },
 
-    /// View or update default qlip settings
-    Config {
-        /// Show current config
-        #[arg(long)]
-        show: bool,
-        /// Set default output directory
-        #[arg(short, long)]
-        output: Option<PathBuf>,
-        /// Set default quality (e.g. best, 1080p, 720p, mp3)
-        #[arg(short, long)]
-        quality: Option<String>,
-        /// Set default browser for cookies (e.g. chrome, edge, none)
-        #[arg(long)]
-        cookies: Option<String>,
-        /// Reset config to defaults
-        #[arg(long)]
-        reset: bool,
-    },
-
-    /// Check yt-dlp and ffmpeg installation status
+    /// Check yt-dlp, ffmpeg, and ffprobe installation status
     Doctor,
+
+    /// Update yt-dlp to the latest version
+    Update,
 }
 
 #[derive(Args, Clone, Default)]
@@ -79,7 +168,7 @@ struct DlFlags {
     #[arg(short, long)]
     clip: Option<String>,
 
-    /// Output directory
+    /// Output directory (uses Clips folder if clipping, otherwise Downloads folder)
     #[arg(short, long)]
     output: Option<PathBuf>,
 
@@ -98,11 +187,27 @@ struct DlFlags {
     /// Stop live recording after duration (e.g. 30s, 5m, 1h)
     #[arg(short, long)]
     duration: Option<String>,
+
+    /// Also save the thumbnail (highest quality by default)
+    #[arg(short = 't', long)]
+    thumbnail: bool,
+
+    /// Download only the thumbnail (skip video/audio)
+    #[arg(long)]
+    thumb_only: bool,
+
+    /// Thumbnail format: best (original highest quality), png, jpg, or webp
+    #[arg(long, value_enum)]
+    thumb_format: Option<ThumbFormat>,
+
+    /// Faster stream-copy clip (skips keyframe re-encoding; less frame-accurate)
+    #[arg(long)]
+    fast_cut: bool,
 }
 
 #[derive(Args)]
 struct DlArgs {
-    /// Media URL (YouTube, YT Live, Twitch Live/VOD, Instagram, Kick, etc.)
+    /// Media URL (YouTube, Shorts, YT Live, Twitch Live/VOD, Instagram, Kick, etc.)
     url: String,
 
     #[command(flatten)]
@@ -119,15 +224,31 @@ fn execute_download(url: String, flags: DlFlags, cfg: &QlipConfig) -> Result<()>
         None => None,
     };
 
+    let output_dir = flags.output.unwrap_or_else(|| {
+        if clip_range.is_some() {
+            cfg.effective_clips_dir()
+        } else {
+            cfg.output_dir.clone()
+        }
+    });
+
     let opts = DownloadOptions {
         url,
         quality: flags.quality.unwrap_or_else(|| cfg.default_quality.clone()),
         clip_range,
-        output_dir: flags.output.unwrap_or_else(|| cfg.output_dir.clone()),
+        output_dir,
         filename: flags.name,
         cookies_browser: flags.cookies.or_else(|| cfg.default_cookies_browser.clone()),
         live_from_start: flags.live_from_start,
         duration,
+        thumbnail: flags.thumbnail,
+        thumb_only: flags.thumb_only,
+        thumb_format: flags
+            .thumb_format
+            .map(|f| f.as_str().to_string())
+            .or_else(|| cfg.default_thumb_format.clone())
+            .or_else(|| Some("best".to_string())),
+        fast_cut: flags.fast_cut,
     };
     run_download(&opts, cfg)
 }
@@ -143,6 +264,13 @@ fn run_doctor(cfg: &QlipConfig) {
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 .unwrap_or_else(|| "unknown".into());
             println!("  {} yt-dlp {} ({})", style("✓").green().bold(), ver, p.display());
+            if is_yt_dlp_older_than_90_days(&ver) {
+                println!(
+                    "  {} yt-dlp {} may be older than 90 days. Run `qlip update` to upgrade.",
+                    style("!").yellow().bold(),
+                    ver
+                );
+            }
         }
         None => {
             println!(
@@ -163,6 +291,38 @@ fn run_doctor(cfg: &QlipConfig) {
             );
         }
     }
+
+    match check_ffprobe(cfg) {
+        Some(p) => {
+            println!("  {} ffprobe ({})", style("✓").green().bold(), p.display());
+        }
+        None => {
+            println!(
+                "  {} ffprobe not found (optional, bundled with ffmpeg)",
+                style("!").yellow().bold()
+            );
+        }
+    }
+}
+
+fn is_yt_dlp_older_than_90_days(ver: &str) -> bool {
+    let parts: Vec<i64> = ver.split('.').filter_map(|s| s.parse().ok()).collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    let now_days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| (d.as_secs() / 86_400) as i64)
+        .unwrap_or(0);
+    let (y, m, d) = (parts[0], parts[1], parts[2]);
+    let y_adj = y - if m <= 2 { 1 } else { 0 };
+    let era = y_adj.div_euclid(400);
+    let yoe = y_adj - era * 400;
+    let mp = m + if m > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let ver_days = era * 146_097 + doe - 719_468;
+    now_days - ver_days > 90
 }
 
 fn main() -> Result<()> {
@@ -170,35 +330,106 @@ fn main() -> Result<()> {
     let mut cfg = load_config()?;
 
     match cli.command {
-        Some(Commands::Dl(args)) => execute_download(args.url, args.flags, &cfg),
-        Some(Commands::Info { url, cookies }) => {
-            let ck = cookies.or_else(|| cfg.default_cookies_browser.clone());
-            let info = fetch_info(&url, ck.as_deref(), &cfg)?;
-            println!("{}", style(&info.title).cyan().bold());
-            println!("  Platform : {}", info.platform.label());
-            println!("  Uploader : {}", info.uploader);
-            if info.is_live {
-                println!("  Status   : {}", style("LIVE").red().bold());
-            } else if let Some(d) = info.duration_sec {
-                println!("  Duration : {}", format_seconds(d));
-            }
-            println!("  Qualities: {}", info.qualities.join(", "));
-            Ok(())
-        }
-        Some(Commands::Config {
-            show: _,
+        Some(Commands::Get(args)) => execute_download(args.url, args.flags, &cfg),
+        Some(Commands::Clip {
+            url,
+            range,
+            quality,
             output,
+            name,
+            cookies,
+            thumbnail,
+            thumb_format,
+            fast_cut,
+        }) => {
+            let flags = DlFlags {
+                quality,
+                clip: Some(range),
+                output,
+                name,
+                cookies,
+                live_from_start: false,
+                duration: None,
+                thumbnail,
+                thumb_only: false,
+                thumb_format,
+                fast_cut,
+            };
+            execute_download(url, flags, &cfg)
+        }
+        Some(Commands::Thumb {
+            url,
+            output,
+            name,
+            format,
+            cookies,
+        }) => {
+            let opts = DownloadOptions {
+                url,
+                quality: "thumb".to_string(),
+                clip_range: None,
+                output_dir: output.unwrap_or_else(|| cfg.output_dir.clone()),
+                filename: name,
+                cookies_browser: cookies.or_else(|| cfg.default_cookies_browser.clone()),
+                live_from_start: false,
+                duration: None,
+                thumbnail: true,
+                thumb_only: true,
+                thumb_format: format
+                    .map(|f| f.as_str().to_string())
+                    .or_else(|| cfg.default_thumb_format.clone())
+                    .or_else(|| Some("best".to_string())),
+                fast_cut: false,
+            };
+            run_download(&opts, &cfg)
+        }
+        Some(Commands::Settings {
+            show,
+            output,
+            clips_output,
+            pick_output,
+            pick_clips,
             quality,
             cookies,
+            thumb_format,
             reset,
         }) => {
+            let any_flag = show
+                || output.is_some()
+                || clips_output.is_some()
+                || pick_output
+                || pick_clips
+                || quality.is_some()
+                || cookies.is_some()
+                || thumb_format.is_some()
+                || reset;
+
+            if !any_flag {
+                return run_settings_menu(&mut cfg, run_doctor);
+            }
+
             let mut changed = false;
             if reset {
                 cfg = QlipConfig::default();
                 changed = true;
             }
-            if let Some(o) = output {
+            if pick_output {
+                if let Some(dir) = pick_folder_dialog("Select Qlip Downloads folder", Some(&cfg.output_dir)) {
+                    cfg.output_dir = dir;
+                    changed = true;
+                }
+            } else if let Some(o) = output {
                 cfg.output_dir = o;
+                changed = true;
+            }
+            if pick_clips {
+                let cur = cfg.effective_clips_dir();
+                if let Some(dir) = pick_folder_dialog("Select Qlip Clips folder", Some(&cur)) {
+                    cfg.clips_dir = Some(dir);
+                    changed = true;
+                }
+            } else if let Some(co) = clips_output {
+                cfg.clips_dir = Some(co);
                 changed = true;
             }
             if let Some(q) = quality {
@@ -213,30 +444,63 @@ fn main() -> Result<()> {
                 };
                 changed = true;
             }
+            if let Some(tf) = thumb_format {
+                cfg.default_thumb_format = Some(tf.as_str().to_string());
+                changed = true;
+            }
             if changed {
                 let path = save_config(&cfg)?;
-                println!("{} Saved config to {}", style("✓").green().bold(), path.display());
+                println!("{} Saved settings to {}", style("✓").green().bold(), path.display());
             }
-            let path = config_file_path()?;
-            println!("{}", style("Current Qlip Config").cyan().bold());
-            println!("  Config file : {}", path.display());
-            println!("  Output dir  : {}", cfg.output_dir.display());
-            println!("  Quality     : {}", cfg.default_quality);
-            println!(
-                "  Cookies     : {}",
-                cfg.default_cookies_browser.as_deref().unwrap_or("none")
-            );
+            print_settings(&cfg)?;
+            Ok(())
+        }
+        Some(Commands::Info { url, cookies }) => {
+            let ck = cookies.or_else(|| cfg.default_cookies_browser.clone());
+            let info = fetch_info(&url, ck.as_deref(), &cfg)?;
+            println!("{}", style(&info.title).cyan().bold());
+            println!("  Platform : {}", info.platform.label());
+            println!("  Uploader : {}", info.uploader);
+            if info.is_live {
+                println!("  Status   : {}", style("LIVE").red().bold());
+            } else if let Some(ref st) = info.live_status {
+                match st.as_str() {
+                    "is_upcoming" => println!("  Status   : {}", style("UPCOMING").yellow().bold()),
+                    "was_live" => {
+                        let dur = info.duration_sec.map(format_seconds).unwrap_or_else(|| "unknown".into());
+                        println!("  Status   : VOD (was live, {})", dur);
+                    }
+                    _ => {
+                        if let Some(d) = info.duration_sec {
+                            println!("  Duration : {}", format_seconds(d));
+                        }
+                    }
+                }
+            } else if let Some(d) = info.duration_sec {
+                println!("  Duration : {}", format_seconds(d));
+            }
+            println!("  Qualities: {}", info.qualities.join(", "));
             Ok(())
         }
         Some(Commands::Doctor) => {
             run_doctor(&cfg);
             Ok(())
         }
+        Some(Commands::Update) => {
+            let yt_dlp = require_yt_dlp(&cfg)?;
+            println!("{} Updating yt-dlp via {} -U ...", style("==>").cyan().bold(), yt_dlp.display());
+            let status = Command::new(&yt_dlp).arg("-U").status()?;
+            if status.success() {
+                Ok(())
+            } else {
+                anyhow::bail!("yt-dlp update exited with code {:?}", status.code());
+            }
+        }
         None => {
             if let Some(url) = cli.url {
                 execute_download(url, cli.dl_flags, &cfg)
             } else {
-                interactive::run_interactive(&cfg)
+                run_interactive(&mut cfg, run_doctor)
             }
         }
     }

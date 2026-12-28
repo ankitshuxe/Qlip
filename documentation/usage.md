@@ -4,12 +4,15 @@
 
 | Command | Description |
 |---|---|
-| `qlip` | Launch interactive CMD wizard |
-| `qlip <URL>` | Direct download shorthand (same as `qlip dl <URL>`) |
-| `qlip dl <URL> [FLAGS]` | Download, clip, or record a video/stream/audio |
+| `qlip` | Launch interactive home menu (download, clip, thumbnail, info, settings) |
+| `qlip <URL>` | Direct download shorthand (same as `qlip get <URL>`) |
+| `qlip get <URL> [FLAGS]` | Download, clip, or record a video/stream/audio (aliases: `dl`, `download`) |
+| `qlip clip <URL> -r START-END` | Clip a video segment (automatically saves to your **Clips folder**) |
+| `qlip thumb <URL> [FLAGS]` | Download highest-quality thumbnail only |
+| `qlip settings [FLAGS]` | Interactive settings menu (pick Downloads & Clips folders visually, quality, cookies, updates; alias: `config`) |
 | `qlip info <URL>` | Inspect title, uploader, duration/live status, and available resolutions |
-| `qlip config [FLAGS]` | View or update default output folder, quality, and cookies browser |
-| `qlip doctor` | Verify `yt-dlp` and `ffmpeg` availability and versions |
+| `qlip doctor` | Verify `yt-dlp`, `ffmpeg`, and `ffprobe` availability and version age |
+| `qlip update` | Upgrade `yt-dlp` to the latest release |
 
 ---
 
@@ -24,6 +27,10 @@
 | `--cookies <BROWSER>` | | Read cookies from `chrome`, `edge`, `firefox`, or `brave` | `--cookies chrome` |
 | `--live-from-start` | | Record YouTube Live from start (when DVR is enabled) | `--live-from-start` |
 | `--duration <TIME>` | `-d` | Stop live recording after duration (`30s`, `5m`, `1h30m`) | `-d 5m` |
+| `--thumbnail` | `-t` | Also save highest-quality thumbnail alongside media | `-t` |
+| `--thumb-only` | | Download only the thumbnail (skip video/audio) | `--thumb-only` |
+| `--thumb-format <FMT>` | | `best` (original, default), `png`, `jpg`, or `webp` | `--thumb-format png` |
+| `--fast-cut` | | Faster stream-copy clip (skips keyframe re-encoding) | `--fast-cut` |
 
 ---
 

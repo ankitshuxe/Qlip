@@ -11,6 +11,7 @@ Qlip stores user defaults in:
 ```toml
 output_dir = "C:\\Users\\YourName\\Downloads\\Qlip"
 default_quality = "best"
+default_thumb_format = "best"
 default_cookies_browser = "chrome"
 # Optional binary overrides:
 # yt_dlp_path = "C:\\path\\to\\yt-dlp.exe"
@@ -23,8 +24,8 @@ default_cookies_browser = "chrome"
 :: Show current settings and config file path
 qlip config --show
 
-:: Change default download folder and quality
-qlip config --output D:\Videos\Qlip --quality 1080p
+:: Change default download folder, quality, and thumbnail format
+qlip config --output D:\Videos\Qlip --quality 1080p --thumb-format png
 
 :: Always use Chrome cookies by default (helpful for Instagram)
 qlip config --cookies chrome

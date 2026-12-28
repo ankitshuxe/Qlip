@@ -1,6 +1,10 @@
 /target
+/lab_test_output
 *.mp4
 *.mp3
 *.part
 *.ytdl
+*.webp
+*.jpg
+*.png
 .DS_Store

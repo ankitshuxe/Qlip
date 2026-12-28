@@ -5,12 +5,14 @@ A fast, CMD-native Rust CLI for downloading, clipping, and recording videos, aud
 ## Features
 
 - **Direct & Interactive Modes** — Run `qlip` with no arguments for a guided CMD wizard, or pass a URL and flags directly.
-- **Precise Clipping** — Download exact segments (`SS`, `MM:SS`, or `HH:MM:SS`) using `--clip START-END` with keyframe-accurate cuts.
-- **Live Stream Recording** — Record active YouTube and Twitch livestreams with optional `--duration` timers, `--live-from-start` (when DVR is enabled), and clean `Ctrl+C` stopping.
+- **High-Quality Thumbnails** — Save the highest-resolution thumbnail alongside video/audio (`-t` / `--thumbnail`) or standalone (`qlip thumb <URL>`), defaulting to original lossless quality (`best`) with optional `png`, `jpg`, or `webp`.
+- **Fast Stream-Copy Clipping** — Use `--clip START-END` for frame-accurate cuts or add `--fast-cut` to skip re-encoding.
+- **Live Stream Recording** — Record active YouTube and Twitch livestreams with optional `--duration` timers, `--live-from-start`, clean Windows process-tree shutdown, and automatic `.part` → `.mp4` finalization.
+- **Vertical Video Aware** — Orientation-aware `-q <N>p` selection ensures YouTube Shorts and Instagram Reels download true `720x1280` / `1080x1920` instead of downscaling.
 - **Audio Extraction** — Extract 192kbps MP3 audio with `-q mp3`.
-- **Platform-Aware Defaults** — Automatically applies YouTube `android` client fallback (when no cookies are used) and `--impersonate chrome` for Cloudflare-protected Kick streams.
-- **Browser Cookies Support** — Use `--cookies chrome|edge|firefox|brave` for login-gated or rate-limited content (such as Instagram Reels).
-- **Persistent Config & Diagnostics** — Save defaults in `config.toml` via `qlip config` and verify dependencies with `qlip doctor`.
+- **Platform-Aware Defaults** — Uses `yt-dlp`'s automatic client selection for YouTube and Kick (automatically uses browser impersonation when `curl_cffi` is installed without crashing when it isn't).
+- **Browser Cookies Support** — Use `--cookies chrome|edge|firefox|brave` for login-gated or rate-limited content.
+- **Persistent Config, Diagnostics & Updates** — Save defaults in `config.toml` via `qlip config`, check `yt-dlp`/`ffmpeg`/`ffprobe` health with `qlip doctor`, and upgrade `yt-dlp` with `qlip update`.
 
 ## Prerequisites
 
@@ -76,20 +78,43 @@ qlip dl "https://www.youtube.com/watch?v=..." --live-from-start
 :: Download an Instagram Reel with browser cookies
 qlip dl "https://www.instagram.com/reel/..." --cookies chrome
 
+:: Download highest-quality thumbnail only (original format by default)
+qlip thumb "https://www.youtube.com/watch?v=..."
+
+:: Download thumbnail as lossless PNG
+qlip thumb "https://www.youtube.com/watch?v=..." -f png
+
+:: Clip + save thumbnail in one command
+qlip dl "https://www.youtube.com/watch?v=..." --clip 0:00-0:10 -t
+
+:: Fast stream-copy clip (skip keyframe re-encoding)
+qlip dl "https://www.youtube.com/watch?v=..." --clip 0:00-0:30 --fast-cut
+
+:: Check environment and update yt-dlp
+qlip doctor
+qlip update
+
 :: Inspect video metadata and available resolutions
 qlip info "https://www.youtube.com/watch?v=..."
 ```
 
-## Commands
+## 5 Easy Main Commands
+
+| Command | Alias | Description |
+|---|---|---|
+| `qlip` | — | Guided home menu (no flags to memorize!) |
+| `qlip get <URL> [FLAGS]` | `dl`, `download` | Download a video, audio (MP3), or livestream |
+| `qlip clip <URL> -r START-END` | — | Clip a segment (saves to your **Clips folder**) |
+| `qlip thumb <URL> [FLAGS]` | — | Download highest-quality thumbnail only |
+| `qlip settings [FLAGS]` | `config` | Interactive settings menu (pick Downloads & Clips folders visually, quality, cookies, updates) |
+
+Handy utilities (also accessible from `qlip` and `qlip settings`):
 
 | Command | Description |
 |---|---|
-| `qlip` | Launch the interactive CMD wizard |
-| `qlip <URL>` | Direct download shorthand (same as `qlip dl <URL>`) |
-| `qlip dl <URL> [FLAGS]` | Download, clip, or record a video, audio track, or livestream |
 | `qlip info <URL>` | Show title, uploader, duration/live status, and available resolutions |
-| `qlip config [FLAGS]` | View or update default output folder, quality, and cookies browser |
-| `qlip doctor` | Check `yt-dlp` and `ffmpeg` availability and versions |
+| `qlip doctor` | Check `yt-dlp`, `ffmpeg`, and `ffprobe` availability and version age |
+| `qlip update` | Upgrade `yt-dlp` via `yt-dlp -U` |
 
 ### Common `qlip dl` Flags
 
@@ -102,23 +127,34 @@ qlip info "https://www.youtube.com/watch?v=..."
 | `--cookies <BROWSER>` | | Read cookies from `chrome`, `edge`, `firefox`, or `brave` |
 | `--live-from-start` | | Record YouTube Live from the beginning (DVR) |
 | `--duration <TIME>` | `-d` | Stop live recording after duration (`30s`, `5m`, `1h30m`) |
+| `--thumbnail` | `-t` | Also save the highest-quality thumbnail alongside media |
+| `--thumb-only` | | Download only the thumbnail (skip video/audio) |
+| `--thumb-format <FMT>` | | `best` (original, default), `png`, `jpg`, or `webp` |
+| `--fast-cut` | | Faster stream-copy clip (skips keyframe re-encoding) |
 
-## Configuration
+## Settings (Downloads & Clips Folders)
 
-Defaults are stored in `%APPDATA%\qlip\qlip\config\config.toml`:
+Run `qlip settings` with no flags to open an easy interactive menu (with a native Windows folder picker dialog), or use flags directly:
 
 ```cmd
-:: Show current config and file path
-qlip config --show
+:: Open interactive settings menu (recommended for beginners)
+qlip settings
 
-:: Set default output directory and quality
-qlip config --output D:\Videos\Qlip --quality 1080p
+:: Show current settings and file path
+qlip settings --show
+
+:: Open Windows folder picker to choose where Downloads and Clips are saved
+qlip settings --pick-output
+qlip settings --pick-clips
+
+:: Set separate folders and defaults from CMD
+qlip settings --output D:\Videos\Qlip --clips-output D:\Videos\QlipClips --quality 1080p --thumb-format best
 
 :: Set default cookies browser (use "none" to clear)
-qlip config --cookies chrome
+qlip settings --cookies chrome
 
 :: Reset to defaults
-qlip config --reset
+qlip settings --reset
 ```
 
 ## Project Structure

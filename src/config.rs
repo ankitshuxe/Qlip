@@ -7,21 +7,69 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QlipConfig {
     pub output_dir: PathBuf,
+    #[serde(default)]
+    pub clips_dir: Option<PathBuf>,
     pub default_quality: String,
     pub default_cookies_browser: Option<String>,
+    #[serde(default)]
+    pub default_thumb_format: Option<String>,
     pub yt_dlp_path: Option<String>,
     pub ffmpeg_path: Option<String>,
+}
+
+impl QlipConfig {
+    /// Folder where clipped videos are saved (falls back to `output_dir` if not set separately).
+    pub fn effective_clips_dir(&self) -> PathBuf {
+        self.clips_dir
+            .clone()
+            .unwrap_or_else(|| self.output_dir.clone())
+    }
 }
 
 impl Default for QlipConfig {
     fn default() -> Self {
         Self {
             output_dir: default_output_dir(),
+            clips_dir: None,
             default_quality: "best".to_string(),
             default_cookies_browser: None,
+            default_thumb_format: Some("best".to_string()),
             yt_dlp_path: None,
             ffmpeg_path: None,
         }
+    }
+}
+
+/// Open a native Windows folder picker dialog (returns `None` if cancelled or unavailable).
+pub fn pick_folder_dialog(description: &str, initial_dir: Option<&std::path::Path>) -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let desc_escaped = description.replace('\'', "''");
+    let init_line = match initial_dir {
+        Some(p) if p.exists() => format!("$d.SelectedPath = '{}';", p.display().to_string().replace('\'', "''")),
+        _ => String::new(),
+    };
+    let script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms; \
+         $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+         $d.Description = '{desc_escaped}'; \
+         $d.ShowNewFolderButton = $true; \
+         {init_line} \
+         if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.SelectedPath }}"
+    );
+    let output = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-STA", "-Command", &script])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if selected.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(selected))
     }
 }
 
