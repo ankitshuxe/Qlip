@@ -1,6 +1,9 @@
-use crate::config::{config_file_path, pick_folder_dialog, save_config, QlipConfig};
+use crate::config::{
+    config_file_path, pick_cookies_file_dialog, pick_folder_dialog, save_config, QlipConfig,
+};
 use crate::runner::{
-    fetch_info, is_youtube_bot_check, require_yt_dlp, run_download, DownloadOptions, MediaInfo,
+    fetch_info, is_dpapi_cookie_error, is_youtube_bot_check, require_yt_dlp, run_download,
+    DownloadOptions, MediaInfo,
 };
 use crate::time_util::{format_seconds, parse_clip_range, parse_duration_str};
 use anyhow::Result;
@@ -73,41 +76,102 @@ fn prompt_cookies_if_instagram(
     Ok(current)
 }
 
-fn prompt_retry_cookies(theme: &ColorfulTheme) -> Result<Option<String>> {
-    println!();
-    println!(
-        "{}",
-        style("╭─ YouTube Verification Needed ──────────────────────────────╮").yellow()
-    );
-    println!("  YouTube asked to verify you're signed in before continuing.");
-    println!("  Qlip can safely retry using your own local browser cookies.");
-    println!(
-        "{}",
-        style("╰────────────────────────────────────────────────────────────╯").yellow()
-    );
-    let choices = vec!["chrome", "edge", "firefox", "brave", "Cancel"];
+enum CookieChoice {
+    Browser(String),
+    File(PathBuf),
+    Cancel,
+}
+
+fn pick_cookies_file_interactive(theme: &ColorfulTheme) -> Result<Option<PathBuf>> {
+    let choices = vec![
+        "🗂  Select cookies.txt file window",
+        "⌨  Type or paste cookies.txt path",
+        "↩  Cancel",
+    ];
     let idx = Select::with_theme(theme)
-        .with_prompt("Retry using cookies from")
+        .with_prompt("Choose cookies.txt file")
         .items(&choices)
         .default(0)
         .interact()?;
-    if idx < 4 {
-        Ok(Some(choices[idx].to_string()))
+    match idx {
+        0 => Ok(pick_cookies_file_dialog()),
+        1 => {
+            let p: String = Input::with_theme(theme)
+                .with_prompt("Path to cookies.txt")
+                .interact_text()?;
+            let trimmed = p.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(PathBuf::from(trimmed)))
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
+fn prompt_retry_cookies(theme: &ColorfulTheme, dpapi_hit: bool) -> Result<CookieChoice> {
+    println!();
+    if dpapi_hit {
+        println!(
+            "{}",
+            style("╭─ Chrome/Edge Cookie Lock (Windows DPAPI) ──────────────────╮").yellow()
+        );
+        println!("  Windows blocks apps from reading Chrome/Edge cookies directly.");
+        println!("  Pick a cookies.txt file (best) or use Firefox instead.");
+        println!(
+            "{}",
+            style("╰────────────────────────────────────────────────────────────╯").yellow()
+        );
     } else {
-        Ok(None)
+        println!(
+            "{}",
+            style("╭─ YouTube Verification Needed ──────────────────────────────╮").yellow()
+        );
+        println!("  YouTube asked to verify you're signed in before continuing.");
+        println!("  Best on Windows: cookies.txt file or Firefox (no DPAPI lock).");
+        println!(
+            "{}",
+            style("╰────────────────────────────────────────────────────────────╯").yellow()
+        );
+    }
+    let choices = vec![
+        "📄 Use a cookies.txt file (recommended for Chrome/Edge)",
+        "🦊 firefox (works directly, no Windows DPAPI lock)",
+        "brave",
+        "chrome",
+        "edge",
+        "Cancel",
+    ];
+    let idx = Select::with_theme(theme)
+        .with_prompt("Retry using")
+        .items(&choices)
+        .default(0)
+        .interact()?;
+    match idx {
+        0 => match pick_cookies_file_interactive(theme)? {
+            Some(p) => Ok(CookieChoice::File(p)),
+            None => Ok(CookieChoice::Cancel),
+        },
+        1 => Ok(CookieChoice::Browser("firefox".to_string())),
+        2 => Ok(CookieChoice::Browser("brave".to_string())),
+        3 => Ok(CookieChoice::Browser("chrome".to_string())),
+        4 => Ok(CookieChoice::Browser("edge".to_string())),
+        _ => Ok(CookieChoice::Cancel),
     }
 }
 
 fn fetch_info_with_spinner(
     url: &str,
-    cookies: Option<&str>,
+    cookies_browser: Option<&str>,
+    cookies_file: Option<&Path>,
     cfg: &QlipConfig,
 ) -> Result<MediaInfo> {
     let spinner = ProgressBar::new_spinner();
     spinner.set_style(ProgressStyle::with_template("{spinner:.cyan} {msg}").unwrap());
     spinner.set_message("Fetching media info...");
     spinner.enable_steady_tick(Duration::from_millis(80));
-    let info = fetch_info(url.trim(), cookies, cfg);
+    let info = fetch_info(url.trim(), cookies_browser, cookies_file, cfg);
     spinner.finish_and_clear();
     info
 }
@@ -182,6 +246,13 @@ pub fn print_settings(cfg: &QlipConfig) -> Result<()> {
         cfg.default_cookies_browser.as_deref().unwrap_or("none")
     );
     println!(
+        "  Cookies file    : {}",
+        cfg.default_cookies_file
+            .as_deref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "none".to_string())
+    );
+    println!(
         "{}",
         style("╰────────────────────────────────────────────────────────────╯").cyan()
     );
@@ -200,7 +271,8 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
             "✂️  Change Clips folder (for clipped videos)",
             "🎞  Change default video quality",
             "🖼  Change default thumbnail format (PNG / JPG / WebP / best)",
-            "🍪 Change default browser cookies (helps with YouTube & IG)",
+            "🍪 Change default browser cookies (firefox / none / ...)",
+            "📄 Set cookies.txt file (best for Chrome/Edge on Windows)",
             "🩺 Check setup (yt-dlp, ffmpeg, ffprobe)",
             "🔄 Update yt-dlp",
             "♻  Reset all settings to defaults",
@@ -277,15 +349,21 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
                 changed = true;
             }
             5 => {
+                if let Some(p) = pick_cookies_file_interactive(&theme)? {
+                    cfg.default_cookies_file = Some(p);
+                    changed = true;
+                }
+            }
+            6 => {
                 println!();
                 run_doctor_fn(cfg);
             }
-            6 => {
+            7 => {
                 let yt_dlp = require_yt_dlp(cfg)?;
                 println!("{} Updating yt-dlp...", style("==>").cyan().bold());
                 let _ = Command::new(&yt_dlp).arg("-U").status()?;
             }
-            7 => {
+            8 => {
                 *cfg = QlipConfig::default();
                 changed = true;
             }
@@ -334,29 +412,48 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
         .interact_text()?;
     let url = url.trim().to_string();
 
-    let mut cookies = prompt_cookies_if_instagram(&url, cfg.default_cookies_browser.clone(), &theme)?;
-    let info = match fetch_info_with_spinner(&url, cookies.as_deref(), cfg) {
-        Ok(i) => i,
-        Err(err) => {
-            let msg = format!("{:#}", err);
-            if cookies.is_none() && is_youtube_bot_check(&msg) {
-                if let Some(browser) = prompt_retry_cookies(&theme)? {
-                    cookies = Some(browser.clone());
-                    let retry = fetch_info_with_spinner(&url, cookies.as_deref(), cfg)?;
-                    if Confirm::with_theme(&theme)
-                        .with_prompt(format!("Save `{}` as your default cookies browser?", browser))
-                        .default(true)
-                        .interact()?
-                    {
-                        cfg.default_cookies_browser = Some(browser);
-                        let _ = save_config(cfg);
+    let mut cookies_browser =
+        prompt_cookies_if_instagram(&url, cfg.default_cookies_browser.clone(), &theme)?;
+    let mut cookies_file = cfg.default_cookies_file.clone();
+    let info = loop {
+        match fetch_info_with_spinner(&url, cookies_browser.as_deref(), cookies_file.as_deref(), cfg) {
+            Ok(i) => break i,
+            Err(err) => {
+                let msg = format!("{:#}", err);
+                let dpapi = is_dpapi_cookie_error(&msg);
+                let bot = is_youtube_bot_check(&msg)
+                    && cookies_browser.is_none()
+                    && cookies_file.is_none();
+                if dpapi || bot {
+                    match prompt_retry_cookies(&theme, dpapi)? {
+                        CookieChoice::File(p) => {
+                            cookies_file = Some(p.clone());
+                            if Confirm::with_theme(&theme)
+                                .with_prompt("Save this cookies.txt as your default?")
+                                .default(true)
+                                .interact()?
+                            {
+                                cfg.default_cookies_file = Some(p);
+                                let _ = save_config(cfg);
+                            }
+                        }
+                        CookieChoice::Browser(b) => {
+                            cookies_browser = Some(b.clone());
+                            cookies_file = None;
+                            if Confirm::with_theme(&theme)
+                                .with_prompt(format!("Save `{}` as your default cookies browser?", b))
+                                .default(true)
+                                .interact()?
+                            {
+                                cfg.default_cookies_browser = Some(b);
+                                let _ = save_config(cfg);
+                            }
+                        }
+                        CookieChoice::Cancel => return Err(err),
                     }
-                    retry
                 } else {
                     return Err(err);
                 }
-            } else {
-                return Err(err);
             }
         }
     };
@@ -501,7 +598,8 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
         clip_range,
         output_dir,
         filename: None,
-        cookies_browser: cookies,
+        cookies_browser,
+        cookies_file,
         live_from_start,
         duration,
         thumbnail: save_thumb,
@@ -515,10 +613,22 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
 
     if let Err(err) = run_download(&opts, cfg) {
         let msg = format!("{:#}", err);
-        if opts.cookies_browser.is_none() && is_youtube_bot_check(&msg) {
-            if let Some(browser) = prompt_retry_cookies(&theme)? {
-                opts.cookies_browser = Some(browser);
-                return run_download(&opts, cfg);
+        let dpapi = is_dpapi_cookie_error(&msg);
+        let bot = is_youtube_bot_check(&msg)
+            && opts.cookies_browser.is_none()
+            && opts.cookies_file.is_none();
+        if dpapi || bot {
+            match prompt_retry_cookies(&theme, dpapi)? {
+                CookieChoice::File(p) => {
+                    opts.cookies_file = Some(p);
+                    return run_download(&opts, cfg);
+                }
+                CookieChoice::Browser(b) => {
+                    opts.cookies_browser = Some(b);
+                    opts.cookies_file = None;
+                    return run_download(&opts, cfg);
+                }
+                CookieChoice::Cancel => {}
             }
         }
         return Err(err);

@@ -34,6 +34,7 @@ pub struct DownloadOptions {
     pub output_dir: PathBuf,
     pub filename: Option<String>,
     pub cookies_browser: Option<String>,
+    pub cookies_file: Option<PathBuf>,
     pub live_from_start: bool,
     pub duration: Option<Duration>,
     pub thumbnail: bool,
@@ -133,11 +134,25 @@ pub fn check_ffprobe(cfg: &QlipConfig) -> Option<PathBuf> {
     find_binary("ffprobe", None)
 }
 
-fn apply_platform_flags(args: &mut Vec<String>, _platform: Platform, cookies: Option<&str>) {
-    if let Some(browser) = cookies {
+fn apply_platform_flags(
+    args: &mut Vec<String>,
+    _platform: Platform,
+    cookies_browser: Option<&str>,
+    cookies_file: Option<&Path>,
+) {
+    if let Some(file) = cookies_file {
+        args.push("--cookies".into());
+        args.push(file.to_string_lossy().to_string());
+    } else if let Some(browser) = cookies_browser {
         args.push("--cookies-from-browser".into());
         args.push(browser.to_string());
     }
+}
+
+/// Returns true when yt-dlp failed due to Windows Chrome/Edge App-Bound Encryption (DPAPI).
+pub fn is_dpapi_cookie_error(err: &str) -> bool {
+    let lower = err.to_lowercase();
+    lower.contains("failed to decrypt with dpapi") || lower.contains("app-bound encryption")
 }
 
 /// Returns true when yt-dlp failed due to YouTube's "Sign in to confirm you're not a bot" check.
@@ -148,24 +163,44 @@ pub fn is_youtube_bot_check(err: &str) -> bool {
         || lower.contains("use --cookies-from-browser")
 }
 
-fn platform_error_hint(platform: Platform, cookies: Option<&str>, err: &str) -> &'static str {
-    if is_youtube_bot_check(err) && cookies.is_none() {
-        "\n\n╭─ YouTube Verification Needed ──────────────────────────────╮\n\
-         │ YouTube asked to verify your session. Retry with your      │\n\
-         │ signed-in browser cookies (completely safe & local):       │\n\
-         │   • Add `--cookies chrome` (or edge / firefox / brave)     │\n\
-         │   • Or save it permanently: `qlip settings --cookies chrome`│\n\
+fn platform_error_hint(
+    platform: Platform,
+    cookies_browser: Option<&str>,
+    cookies_file: Option<&Path>,
+    err: &str,
+) -> &'static str {
+    if is_dpapi_cookie_error(err) {
+        "\n\n╭─ Chrome/Edge Cookie Lock (Windows DPAPI) ──────────────────╮\n\
+         │ Windows blocks external apps from reading Chrome/Edge      │\n\
+         │ cookies directly. Two easy fixes that work 100%:           │\n\
+         │   1. Export cookies.txt from Chrome/Edge (\"Get cookies.txt│\n\
+         │      LOCALLY\" extension) and use `--cookies-file <path>`  │\n\
+         │      or save it in `qlip settings`.                        │\n\
+         │   2. Or sign into YouTube in Firefox & use `--cookies      │\n\
+         │      firefox` (Firefox has no DPAPI lock).                 │\n\
          ╰────────────────────────────────────────────────────────────╯"
-    } else if platform == Platform::Instagram && cookies.is_none() {
+    } else if is_youtube_bot_check(err) && cookies_browser.is_none() && cookies_file.is_none() {
+        "\n\n╭─ YouTube Verification Needed ──────────────────────────────╮\n\
+         │ YouTube asked to verify your session. Try one of these:    │\n\
+         │   1. `--cookies-file cookies.txt` (best for Chrome/Edge)   │\n\
+         │   2. `--cookies firefox` (if signed in on Firefox)         │\n\
+         │   Or save it permanently in `qlip settings`.               │\n\
+         ╰────────────────────────────────────────────────────────────╯"
+    } else if platform == Platform::Instagram && cookies_browser.is_none() && cookies_file.is_none() {
         "\n\n╭─ Instagram Login Needed ───────────────────────────────────╮\n\
-         │ Try adding `--cookies chrome` (or edge / firefox / brave). │\n\
+         │ Try `--cookies-file cookies.txt` or `--cookies firefox`.   │\n\
          ╰────────────────────────────────────────────────────────────╯"
     } else {
         ""
     }
 }
 
-pub fn fetch_info(url: &str, cookies: Option<&str>, cfg: &QlipConfig) -> Result<MediaInfo> {
+pub fn fetch_info(
+    url: &str,
+    cookies_browser: Option<&str>,
+    cookies_file: Option<&Path>,
+    cfg: &QlipConfig,
+) -> Result<MediaInfo> {
     let yt_dlp = require_yt_dlp(cfg)?;
     let platform = Platform::from_url(url);
 
@@ -175,7 +210,7 @@ pub fn fetch_info(url: &str, cookies: Option<&str>, cfg: &QlipConfig) -> Result<
         "--no-warnings".to_string(),
         "--no-update".to_string(),
     ];
-    apply_platform_flags(&mut args, platform, cookies);
+    apply_platform_flags(&mut args, platform, cookies_browser, cookies_file);
     args.push(url.to_string());
 
     let output = Command::new(&yt_dlp)
@@ -185,7 +220,7 @@ pub fn fetch_info(url: &str, cookies: Option<&str>, cfg: &QlipConfig) -> Result<
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let hint = platform_error_hint(platform, cookies, &stderr);
+        let hint = platform_error_hint(platform, cookies_browser, cookies_file, &stderr);
         bail!("yt-dlp failed:\n{}{}", stderr.trim(), hint);
     }
 
@@ -249,7 +284,12 @@ pub fn build_download_args(opts: &DownloadOptions, ffmpeg_path: Option<&Path>) -
         }
     }
 
-    apply_platform_flags(&mut args, platform, opts.cookies_browser.as_deref());
+    apply_platform_flags(
+        &mut args,
+        platform,
+        opts.cookies_browser.as_deref(),
+        opts.cookies_file.as_deref(),
+    );
 
     let q_lower = opts.quality.trim().to_lowercase();
     let is_thumb_only = opts.thumb_only || q_lower == "thumb" || q_lower == "thumbnail";
@@ -555,7 +595,10 @@ fn try_fast_youtube_thumb(
     opts: &DownloadOptions,
     ffmpeg: Option<&Path>,
 ) -> Option<PathBuf> {
-    if opts.cookies_browser.is_some() || Platform::from_url(&opts.url) != Platform::YouTube {
+    if opts.cookies_browser.is_some()
+        || opts.cookies_file.is_some()
+        || Platform::from_url(&opts.url) != Platform::YouTube
+    {
         return None;
     }
     let id = extract_youtube_id(&opts.url)?;
@@ -824,6 +867,7 @@ pub fn run_download(opts: &DownloadOptions, cfg: &QlipConfig) -> Result<()> {
                 let hint = platform_error_hint(
                     Platform::from_url(&opts.url),
                     opts.cookies_browser.as_deref(),
+                    opts.cookies_file.as_deref(),
                     &err_text,
                 );
                 bail!("yt-dlp exited with error:\n{}{}", err_text.trim(), hint);
@@ -862,6 +906,7 @@ mod tests {
             output_dir: PathBuf::from("out"),
             filename: Some("test".into()),
             cookies_browser: None,
+            cookies_file: None,
             live_from_start: false,
             duration: None,
             thumbnail: false,

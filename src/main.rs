@@ -81,6 +81,9 @@ enum Commands {
         /// Browser to read cookies from (chrome, edge, firefox, brave)
         #[arg(long)]
         cookies: Option<String>,
+        /// Path to a Netscape cookies.txt file (best for Chrome/Edge on Windows)
+        #[arg(long)]
+        cookies_file: Option<PathBuf>,
         /// Also save the highest-quality thumbnail
         #[arg(short = 't', long)]
         thumbnail: bool,
@@ -108,6 +111,9 @@ enum Commands {
         /// Browser to read cookies from (chrome, edge, firefox, brave)
         #[arg(long)]
         cookies: Option<String>,
+        /// Path to a Netscape cookies.txt file (best for Chrome/Edge on Windows)
+        #[arg(long)]
+        cookies_file: Option<PathBuf>,
     },
 
     /// Easy settings menu (pick save folders, quality, cookies, check setup, updates)
@@ -131,9 +137,12 @@ enum Commands {
         /// Set default quality (e.g. best, 1080p, 720p, mp3)
         #[arg(short, long)]
         quality: Option<String>,
-        /// Set default browser for cookies (e.g. chrome, edge, none)
+        /// Set default browser for cookies (e.g. chrome, edge, firefox, none)
         #[arg(long)]
         cookies: Option<String>,
+        /// Set default cookies.txt file path (use "none" to clear)
+        #[arg(long)]
+        cookies_file: Option<String>,
         /// Set default thumbnail format (best, png, jpg, webp)
         #[arg(long, value_enum)]
         thumb_format: Option<ThumbFormat>,
@@ -149,6 +158,9 @@ enum Commands {
         /// Browser to read cookies from (chrome, edge, firefox, brave)
         #[arg(long)]
         cookies: Option<String>,
+        /// Path to a Netscape cookies.txt file (best for Chrome/Edge on Windows)
+        #[arg(long)]
+        cookies_file: Option<PathBuf>,
     },
 
     /// Check yt-dlp, ffmpeg, and ffprobe installation status
@@ -179,6 +191,10 @@ struct DlFlags {
     /// Browser to read cookies from (chrome, edge, firefox, brave)
     #[arg(long)]
     cookies: Option<String>,
+
+    /// Path to a Netscape cookies.txt file (best for Chrome/Edge on Windows)
+    #[arg(long)]
+    cookies_file: Option<PathBuf>,
 
     /// Record YouTube Live from the start (DVR)
     #[arg(long)]
@@ -239,6 +255,7 @@ fn execute_download(url: String, flags: DlFlags, cfg: &QlipConfig) -> Result<()>
         output_dir,
         filename: flags.name,
         cookies_browser: flags.cookies.or_else(|| cfg.default_cookies_browser.clone()),
+        cookies_file: flags.cookies_file.or_else(|| cfg.default_cookies_file.clone()),
         live_from_start: flags.live_from_start,
         duration,
         thumbnail: flags.thumbnail,
@@ -338,6 +355,7 @@ fn main() -> Result<()> {
             output,
             name,
             cookies,
+            cookies_file,
             thumbnail,
             thumb_format,
             fast_cut,
@@ -348,6 +366,7 @@ fn main() -> Result<()> {
                 output,
                 name,
                 cookies,
+                cookies_file,
                 live_from_start: false,
                 duration: None,
                 thumbnail,
@@ -363,6 +382,7 @@ fn main() -> Result<()> {
             name,
             format,
             cookies,
+            cookies_file,
         }) => {
             let opts = DownloadOptions {
                 url,
@@ -371,6 +391,7 @@ fn main() -> Result<()> {
                 output_dir: output.unwrap_or_else(|| cfg.output_dir.clone()),
                 filename: name,
                 cookies_browser: cookies.or_else(|| cfg.default_cookies_browser.clone()),
+                cookies_file: cookies_file.or_else(|| cfg.default_cookies_file.clone()),
                 live_from_start: false,
                 duration: None,
                 thumbnail: true,
@@ -391,6 +412,7 @@ fn main() -> Result<()> {
             pick_clips,
             quality,
             cookies,
+            cookies_file,
             thumb_format,
             reset,
         }) => {
@@ -401,6 +423,7 @@ fn main() -> Result<()> {
                 || pick_clips
                 || quality.is_some()
                 || cookies.is_some()
+                || cookies_file.is_some()
                 || thumb_format.is_some()
                 || reset;
 
@@ -444,6 +467,14 @@ fn main() -> Result<()> {
                 };
                 changed = true;
             }
+            if let Some(cf) = cookies_file {
+                cfg.default_cookies_file = if cf.eq_ignore_ascii_case("none") {
+                    None
+                } else {
+                    Some(PathBuf::from(cf))
+                };
+                changed = true;
+            }
             if let Some(tf) = thumb_format {
                 cfg.default_thumb_format = Some(tf.as_str().to_string());
                 changed = true;
@@ -455,9 +486,10 @@ fn main() -> Result<()> {
             print_settings(&cfg)?;
             Ok(())
         }
-        Some(Commands::Info { url, cookies }) => {
+        Some(Commands::Info { url, cookies, cookies_file }) => {
             let ck = cookies.or_else(|| cfg.default_cookies_browser.clone());
-            let info = fetch_info(&url, ck.as_deref(), &cfg)?;
+            let ckf = cookies_file.or_else(|| cfg.default_cookies_file.clone());
+            let info = fetch_info(&url, ck.as_deref(), ckf.as_deref(), &cfg)?;
             println!("{}", style(&info.title).cyan().bold());
             println!("  Platform : {}", info.platform.label());
             println!("  Uploader : {}", info.uploader);

@@ -12,6 +12,8 @@ pub struct QlipConfig {
     pub default_quality: String,
     pub default_cookies_browser: Option<String>,
     #[serde(default)]
+    pub default_cookies_file: Option<PathBuf>,
+    #[serde(default)]
     pub default_thumb_format: Option<String>,
     pub yt_dlp_path: Option<String>,
     pub ffmpeg_path: Option<String>,
@@ -33,10 +35,36 @@ impl Default for QlipConfig {
             clips_dir: None,
             default_quality: "best".to_string(),
             default_cookies_browser: None,
+            default_cookies_file: None,
             default_thumb_format: Some("png".to_string()),
             yt_dlp_path: None,
             ffmpeg_path: None,
         }
+    }
+}
+
+/// Open a native Windows file picker for selecting a `cookies.txt` file.
+pub fn pick_cookies_file_dialog() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let script = "Add-Type -AssemblyName System.Windows.Forms; \
+         $d = New-Object System.Windows.Forms.OpenFileDialog; \
+         $d.Title = 'Select cookies.txt file'; \
+         $d.Filter = 'Cookie files (*.txt)|*.txt|All files (*.*)|*.*'; \
+         if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName }";
+    let output = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-STA", "-Command", script])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if selected.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(selected))
     }
 }
 
