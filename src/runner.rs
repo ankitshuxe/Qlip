@@ -394,9 +394,14 @@ fn print_saved_files(files: &[PathBuf]) {
     }
 }
 
+/// Finalize any newly written `.part` files.
+/// On forced live-stream stops, yt-dlp leaves raw MPEG-TS bytes inside `.mp4.part`;
+/// remuxing with `ffmpeg -c copy -movflags +faststart` turns it into a real, playable MP4.
 fn finalize_live_part_files(
     dir: &Path,
     before: &std::collections::HashMap<PathBuf, Option<std::time::SystemTime>>,
+    ffmpeg: Option<&Path>,
+    remux_part_files: bool,
 ) -> Vec<PathBuf> {
     let mut finalized = Vec::new();
     if let Ok(entries) = fs::read_dir(dir) {
@@ -429,19 +434,59 @@ fn finalize_live_part_files(
                 if target_path.exists() {
                     let _ = fs::remove_file(&target_path);
                 }
-                let mut renamed = false;
-                for attempt in 0..5 {
-                    if fs::rename(&path, &target_path).is_ok() {
-                        finalized.push(target_path.clone());
-                        renamed = true;
-                        break;
-                    }
-                    if attempt < 4 {
-                        std::thread::sleep(Duration::from_millis(30));
+                let is_mp4 = target_name.to_lowercase().ends_with(".mp4");
+                let mut remuxed = false;
+                if remux_part_files && is_mp4 {
+                    if let Some(ff) = ffmpeg {
+                        // Brief retry loop in case Windows is still releasing the killed ffmpeg lock.
+                        for attempt in 0..5 {
+                            let status = Command::new(ff)
+                                .args([
+                                    "-y",
+                                    "-loglevel",
+                                    "error",
+                                    "-fflags",
+                                    "+genpts+discardcorrupt",
+                                    "-i",
+                                    &path.to_string_lossy(),
+                                    "-c",
+                                    "copy",
+                                    "-movflags",
+                                    "+faststart",
+                                    &target_path.to_string_lossy(),
+                                ])
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .status();
+                            if matches!(status, Ok(st) if st.success())
+                                && fs::metadata(&target_path).map(|m| m.len()).unwrap_or(0) > 0
+                            {
+                                let _ = fs::remove_file(&path);
+                                finalized.push(target_path.clone());
+                                remuxed = true;
+                                break;
+                            }
+                            if attempt < 4 {
+                                std::thread::sleep(Duration::from_millis(50));
+                            }
+                        }
                     }
                 }
-                if !renamed {
-                    finalized.push(path);
+                if !remuxed {
+                    let mut renamed = false;
+                    for attempt in 0..5 {
+                        if fs::rename(&path, &target_path).is_ok() {
+                            finalized.push(target_path.clone());
+                            renamed = true;
+                            break;
+                        }
+                        if attempt < 4 {
+                            std::thread::sleep(Duration::from_millis(30));
+                        }
+                    }
+                    if !renamed {
+                        finalized.push(path);
+                    }
                 }
             } else {
                 finalized.push(path);
@@ -735,7 +780,7 @@ pub fn run_download(opts: &DownloadOptions, cfg: &QlipConfig) -> Result<()> {
             if status.success() {
                 pb.finish_with_message("Done!");
                 println!("{} Download complete.", style("✓").green().bold());
-                let saved = finalize_live_part_files(&opts.output_dir, &before_snapshot);
+                let saved = finalize_live_part_files(&opts.output_dir, &before_snapshot, ffmpeg.as_deref(), false);
                 print_saved_files(&saved);
                 return Ok(());
             } else {
@@ -755,7 +800,7 @@ pub fn run_download(opts: &DownloadOptions, cfg: &QlipConfig) -> Result<()> {
 
     let _ = child.wait();
     let _ = stderr_handle.join();
-    let saved = finalize_live_part_files(&opts.output_dir, &before_snapshot);
+    let saved = finalize_live_part_files(&opts.output_dir, &before_snapshot, ffmpeg.as_deref(), true);
     if timed_out {
         println!(
             "{} Live recording stopped after {:?}.",
