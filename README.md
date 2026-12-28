@@ -1,10 +1,10 @@
 <div align="center">
 
-# Qlip
+# Qlip LLM
 
 **Download, clip, auto-short & grab PNG thumbnails from YouTube, Shorts, Twitch, Kick & Instagram — in plain English.**
 
-[![Release](https://img.shields.io/github/v/release/ankitshuxe/Qlip?include_prereleases&style=flat-square)](https://github.com/ankitshuxe/Qlip/releases)
+[![Release](https://img.shields.io/github/v/release/ankitshuxe/Qlip-LLM?include_prereleases&style=flat-square)](https://github.com/ankitshuxe/Qlip-LLM/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square)](#install)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange?style=flat-square)](#build-from-source)
@@ -36,7 +36,7 @@ give me thumbnail of https://...
 
 ## Install
 
-1. Download **`qlip-windows-x86_64.zip`** from [Releases](https://github.com/ankitshuxe/Qlip/releases) and extract it.
+1. Download **`qlip-windows-x86_64.zip`** from [Releases](https://github.com/ankitshuxe/Qlip-LLM/releases) and extract it.
 2. Double-click **`install.bat`** — auto-checks/installs `yt-dlp` & `ffmpeg`, installs `qlip.exe`, and adds it to `PATH`.
 3. Open a new Command Prompt and run **`qlip`**.
 
@@ -46,8 +46,8 @@ give me thumbnail of https://...
 ```cmd
 winget install yt-dlp.yt-dlp
 winget install Gyan.FFmpeg
-git clone https://github.com/ankitshuxe/Qlip.git
-cd Qlip
+git clone https://github.com/ankitshuxe/Qlip-LLM.git
+cd Qlip-LLM
 cargo build --release
 ```
 
