@@ -33,7 +33,7 @@ impl Default for QlipConfig {
             clips_dir: None,
             default_quality: "best".to_string(),
             default_cookies_browser: None,
-            default_thumb_format: Some("best".to_string()),
+            default_thumb_format: Some("png".to_string()),
             yt_dlp_path: None,
             ffmpeg_path: None,
         }

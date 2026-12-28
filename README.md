@@ -34,7 +34,7 @@ No flags to memorize — just run `qlip` for the guided menu, or use one of the 
 
 - **5 simple commands** — `qlip`, `get`, `clip`, `thumb`, and `settings` (no complicated syntax).
 - **Visual folder picker** — Set separate **Downloads** and **Clips** folders right from `qlip settings`.
-- **High-quality thumbnails (~10× faster on YouTube)** — Max-resolution thumbnails by default (`best`, `png`, `jpg`, `webp`) via parallel direct `i.ytimg.com` fetching with `yt-dlp` fallback.
+- **High-quality PNG thumbnails (~10× faster on YouTube)** — Defaults to lossless **PNG** (`png`, `jpg`, `webp`, or `best`) via parallel direct `i.ytimg.com` fetching with `yt-dlp` fallback.
 - **Fast clipping & 4K preservation** — Frame-accurate clips keep full 4K/1440p on `-q best`; add `--fast-cut` for instant stream-copy cuts.
 - **Vertical video aware** — Shorts and Reels download true `720×1280` / `1080×1920` instead of downscaling.
 - **Clean live recording** — Timed `--duration` recordings finalize cleanly from `.part` to `.mp4` and terminate the full process tree on Windows.
@@ -149,7 +149,7 @@ qlip settings
 | `--duration <TIME>` | `-d` | Stop live recording after duration (`30s`, `5m`, `1h`) |
 | `--live-from-start` | | Record YouTube Live from the beginning (DVR) |
 | `--thumbnail` | `-t` | Also save the highest-quality thumbnail |
-| `--thumb-format <FMT>` | | `best` (default), `png`, `jpg`, or `webp` |
+| `--thumb-format <FMT>` | | `png` (default), `jpg`, `webp`, or `best` |
 | `--fast-cut` | | Faster stream-copy clip (skips keyframe re-encoding) |
 
 ## Settings

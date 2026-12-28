@@ -247,7 +247,7 @@ fn execute_download(url: String, flags: DlFlags, cfg: &QlipConfig) -> Result<()>
             .thumb_format
             .map(|f| f.as_str().to_string())
             .or_else(|| cfg.default_thumb_format.clone())
-            .or_else(|| Some("best".to_string())),
+            .or_else(|| Some("png".to_string())),
         fast_cut: flags.fast_cut,
     };
     run_download(&opts, cfg)
@@ -378,7 +378,7 @@ fn main() -> Result<()> {
                 thumb_format: format
                     .map(|f| f.as_str().to_string())
                     .or_else(|| cfg.default_thumb_format.clone())
-                    .or_else(|| Some("best".to_string())),
+                    .or_else(|| Some("png".to_string())),
                 fast_cut: false,
             };
             run_download(&opts, &cfg)

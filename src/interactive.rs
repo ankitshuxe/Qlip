@@ -1,19 +1,68 @@
 use crate::config::{config_file_path, pick_folder_dialog, save_config, QlipConfig};
-use crate::runner::{fetch_info, require_yt_dlp, run_download, DownloadOptions};
+use crate::runner::{
+    fetch_info, is_youtube_bot_check, require_yt_dlp, run_download, DownloadOptions, MediaInfo,
+};
 use crate::time_util::{format_seconds, parse_clip_range, parse_duration_str};
 use anyhow::Result;
 use console::style;
-use dialoguer::{theme::ColorfulTheme, Input, Select};
+use dialoguer::{theme::ColorfulTheme, Confirm, Input, Select};
 use indicatif::{ProgressBar, ProgressStyle};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-fn prompt_cookies_if_instagram(url: &str, current: Option<String>, theme: &ColorfulTheme) -> Result<Option<String>> {
+fn print_banner(cfg: &QlipConfig) {
+    let art = r#"
+   ____  _ _
+  / __ \| (_)
+ | |  | | |_ _ __
+ | |  | | | | '_ \
+ | |__| | | | |_) |
+  \___\_\_|_| .__/
+            | |
+            |_|
+"#;
+    println!("{}", style(art.trim_start_matches('\n')).cyan().bold());
+    println!(
+        "  {} {}",
+        style("Easy Video, Clip & Thumbnail Downloader").bold(),
+        style("v0.1.0").dim()
+    );
+    println!(
+        "{}",
+        style("╭────────────────────────────────────────────────────────────╮").dim()
+    );
+    println!(
+        "  📁 Downloads : {}",
+        style(cfg.output_dir.display()).cyan()
+    );
+    let clips_str = match &cfg.clips_dir {
+        Some(p) => p.display().to_string(),
+        None => format!("{} (same)", cfg.output_dir.display()),
+    };
+    println!("  ✂️  Clips     : {}", style(clips_str).cyan());
+    println!(
+        "  ⚙  Defaults  : quality={} | thumb={} | cookies={}",
+        style(&cfg.default_quality).green(),
+        style(cfg.default_thumb_format.as_deref().unwrap_or("png").to_uppercase()).green(),
+        style(cfg.default_cookies_browser.as_deref().unwrap_or("none")).yellow()
+    );
+    println!(
+        "{}",
+        style("╰────────────────────────────────────────────────────────────╯").dim()
+    );
+    println!();
+}
+
+fn prompt_cookies_if_instagram(
+    url: &str,
+    current: Option<String>,
+    theme: &ColorfulTheme,
+) -> Result<Option<String>> {
     if url.to_lowercase().contains("instagram.com") && current.is_none() {
         let cookie_choices = vec!["None", "chrome", "edge", "firefox", "brave"];
         let idx = Select::with_theme(theme)
-            .with_prompt("Instagram may need browser cookies. Use cookies from")
+            .with_prompt("🔐 Instagram may need browser cookies. Use cookies from")
             .items(&cookie_choices)
             .default(0)
             .interact()?;
@@ -24,7 +73,36 @@ fn prompt_cookies_if_instagram(url: &str, current: Option<String>, theme: &Color
     Ok(current)
 }
 
-fn fetch_info_with_spinner(url: &str, cookies: Option<&str>, cfg: &QlipConfig) -> Result<crate::runner::MediaInfo> {
+fn prompt_retry_cookies(theme: &ColorfulTheme) -> Result<Option<String>> {
+    println!();
+    println!(
+        "{}",
+        style("╭─ YouTube Verification Needed ──────────────────────────────╮").yellow()
+    );
+    println!("  YouTube asked to verify you're signed in before continuing.");
+    println!("  Qlip can safely retry using your own local browser cookies.");
+    println!(
+        "{}",
+        style("╰────────────────────────────────────────────────────────────╯").yellow()
+    );
+    let choices = vec!["chrome", "edge", "firefox", "brave", "Cancel"];
+    let idx = Select::with_theme(theme)
+        .with_prompt("Retry using cookies from")
+        .items(&choices)
+        .default(0)
+        .interact()?;
+    if idx < 4 {
+        Ok(Some(choices[idx].to_string()))
+    } else {
+        Ok(None)
+    }
+}
+
+fn fetch_info_with_spinner(
+    url: &str,
+    cookies: Option<&str>,
+    cfg: &QlipConfig,
+) -> Result<MediaInfo> {
     let spinner = ProgressBar::new_spinner();
     spinner.set_style(ProgressStyle::with_template("{spinner:.cyan} {msg}").unwrap());
     spinner.set_message("Fetching media info...");
@@ -34,11 +112,15 @@ fn fetch_info_with_spinner(url: &str, cookies: Option<&str>, cfg: &QlipConfig) -
     info
 }
 
-fn pick_or_type_folder(label: &str, current: &Path, theme: &ColorfulTheme) -> Result<Option<PathBuf>> {
+fn pick_or_type_folder(
+    label: &str,
+    current: &Path,
+    theme: &ColorfulTheme,
+) -> Result<Option<PathBuf>> {
     let choices = vec![
-        "Open folder picker window (recommended)",
-        "Type or paste a folder path",
-        "Cancel",
+        "🗂  Open folder picker window (recommended)",
+        "⌨  Type or paste a folder path",
+        "↩  Cancel",
     ];
     let idx = Select::with_theme(theme)
         .with_prompt(format!("Choose {}", label))
@@ -48,8 +130,13 @@ fn pick_or_type_folder(label: &str, current: &Path, theme: &ColorfulTheme) -> Re
 
     match idx {
         0 => {
-            println!("{} Opening Windows folder picker...", style("==>").cyan().bold());
-            if let Some(selected) = pick_folder_dialog(&format!("Select Qlip {}", label), Some(current)) {
+            println!(
+                "{} Opening Windows folder picker...",
+                style("==>").cyan().bold()
+            );
+            if let Some(selected) =
+                pick_folder_dialog(&format!("Select Qlip {}", label), Some(current))
+            {
                 Ok(Some(selected))
             } else {
                 println!("{}", style("Folder picker cancelled.").dim());
@@ -74,7 +161,10 @@ fn pick_or_type_folder(label: &str, current: &Path, theme: &ColorfulTheme) -> Re
 
 pub fn print_settings(cfg: &QlipConfig) -> Result<()> {
     let path = config_file_path()?;
-    println!("{}", style("Current Qlip Settings").cyan().bold());
+    println!(
+        "{}",
+        style("╭─ Current Qlip Settings ────────────────────────────────────╮").cyan()
+    );
     println!("  Settings file   : {}", path.display());
     println!("  Downloads folder: {}", cfg.output_dir.display());
     let clips_label = match &cfg.clips_dir {
@@ -85,11 +175,15 @@ pub fn print_settings(cfg: &QlipConfig) -> Result<()> {
     println!("  Default quality : {}", cfg.default_quality);
     println!(
         "  Thumbnail format: {}",
-        cfg.default_thumb_format.as_deref().unwrap_or("best")
+        cfg.default_thumb_format.as_deref().unwrap_or("png")
     );
     println!(
         "  Browser cookies : {}",
         cfg.default_cookies_browser.as_deref().unwrap_or("none")
+    );
+    println!(
+        "{}",
+        style("╰────────────────────────────────────────────────────────────╯").cyan()
     );
     Ok(())
 }
@@ -102,15 +196,15 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
         println!();
 
         let items = vec![
-            "Change Downloads folder (videos, audio, live, thumbnails)",
-            "Change Clips folder (for clipped videos)",
-            "Change default video quality",
-            "Change default thumbnail format",
-            "Change default browser cookies",
-            "Check setup (yt-dlp, ffmpeg, ffprobe)",
-            "Update yt-dlp",
-            "Reset all settings to defaults",
-            "Back / Done",
+            "📁 Change Downloads folder (videos, audio, live, thumbnails)",
+            "✂️  Change Clips folder (for clipped videos)",
+            "🎞  Change default video quality",
+            "🖼  Change default thumbnail format (PNG / JPG / WebP / best)",
+            "🍪 Change default browser cookies (helps with YouTube & IG)",
+            "🩺 Check setup (yt-dlp, ffmpeg, ffprobe)",
+            "🔄 Update yt-dlp",
+            "♻  Reset all settings to defaults",
+            "↩  Back / Done",
         ];
 
         let choice = Select::with_theme(&theme)
@@ -122,7 +216,8 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
         let mut changed = false;
         match choice {
             0 => {
-                if let Some(dir) = pick_or_type_folder("Downloads folder", &cfg.output_dir, &theme)? {
+                if let Some(dir) = pick_or_type_folder("Downloads folder", &cfg.output_dir, &theme)?
+                {
                     cfg.output_dir = dir;
                     changed = true;
                 }
@@ -145,18 +240,26 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
                 changed = true;
             }
             3 => {
-                let fmts = vec!["best (original highest quality)", "png", "jpg", "webp"];
+                let fmts = vec![
+                    "png (recommended, lossless)",
+                    "jpg (smaller file)",
+                    "webp (modern web format)",
+                    "best (original source format)",
+                ];
                 let idx = Select::with_theme(&theme)
                     .with_prompt("Default thumbnail format")
                     .items(&fmts)
                     .default(0)
                     .interact()?;
-                cfg.default_thumb_format = Some(match idx {
-                    1 => "png",
-                    2 => "jpg",
-                    3 => "webp",
-                    _ => "best",
-                }.to_string());
+                cfg.default_thumb_format = Some(
+                    match idx {
+                        0 => "png",
+                        1 => "jpg",
+                        2 => "webp",
+                        _ => "best",
+                    }
+                    .to_string(),
+                );
                 changed = true;
             }
             4 => {
@@ -191,7 +294,11 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
 
         if changed {
             let path = save_config(cfg)?;
-            println!("{} Saved settings to {}", style("✓").green().bold(), path.display());
+            println!(
+                "{} Saved settings to {}",
+                style("✓").green().bold(),
+                path.display()
+            );
         }
     }
     Ok(())
@@ -199,20 +306,15 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
 
 pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> Result<()> {
     let theme = ColorfulTheme::default();
-    println!(
-        "{} {}",
-        style("QLIP").cyan().bold(),
-        style("Easy Video, Clip & Thumbnail Downloader").dim()
-    );
-    println!();
+    print_banner(cfg);
 
     let home_items = vec![
-        "Download a video, audio (MP3), or live stream",
-        "Clip a short part of a video (Start - End)",
-        "Download highest-quality thumbnail only",
-        "Inspect video / stream info",
-        "Settings (pick save folders, quality, cookies, updates)",
-        "Exit",
+        "🎬 Download a video, audio (MP3), or live stream",
+        "✂️  Clip a short part of a video (Start - End)",
+        "🖼  Download highest-quality thumbnail (PNG)",
+        "ℹ  Inspect video / stream info",
+        "⚙  Settings (pick save folders, quality, cookies, updates)",
+        "✖  Exit",
     ];
 
     let action = Select::with_theme(&theme)
@@ -228,15 +330,39 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
     }
 
     let url: String = Input::with_theme(&theme)
-        .with_prompt("Paste URL (YouTube, Shorts, YT Live, Twitch, Instagram, Kick)")
+        .with_prompt("🔗 Paste URL (YouTube, Shorts, YT Live, Twitch, Instagram, Kick)")
         .interact_text()?;
     let url = url.trim().to_string();
 
-    let cookies = prompt_cookies_if_instagram(&url, cfg.default_cookies_browser.clone(), &theme)?;
-    let info = fetch_info_with_spinner(&url, cookies.as_deref(), cfg)?;
+    let mut cookies = prompt_cookies_if_instagram(&url, cfg.default_cookies_browser.clone(), &theme)?;
+    let info = match fetch_info_with_spinner(&url, cookies.as_deref(), cfg) {
+        Ok(i) => i,
+        Err(err) => {
+            let msg = format!("{:#}", err);
+            if cookies.is_none() && is_youtube_bot_check(&msg) {
+                if let Some(browser) = prompt_retry_cookies(&theme)? {
+                    cookies = Some(browser.clone());
+                    let retry = fetch_info_with_spinner(&url, cookies.as_deref(), cfg)?;
+                    if Confirm::with_theme(&theme)
+                        .with_prompt(format!("Save `{}` as your default cookies browser?", browser))
+                        .default(true)
+                        .interact()?
+                    {
+                        cfg.default_cookies_browser = Some(browser);
+                        let _ = save_config(cfg);
+                    }
+                    retry
+                } else {
+                    return Err(err);
+                }
+            } else {
+                return Err(err);
+            }
+        }
+    };
 
     let dur_label = if info.is_live {
-        style("LIVE").red().bold().to_string()
+        style("● LIVE").red().bold().to_string()
     } else if let Some(d) = info.duration_sec {
         format_seconds(d)
     } else {
@@ -244,16 +370,20 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
     };
 
     println!(
-        "  {} {} ({} | {} | {})",
-        style("Title:").bold(),
-        info.title,
-        info.platform.label(),
-        info.uploader,
-        dur_label
+        "{}",
+        style("╭─ Media Found ──────────────────────────────────────────────╮").cyan()
     );
+    println!("  Title    : {}", style(&info.title).bold());
+    println!("  Platform : {}  |  Uploader: {}", info.platform.label(), info.uploader);
+    println!("  Length   : {}", dur_label);
+    println!("  Qualities: {}", info.qualities.join(", "));
+    println!(
+        "{}",
+        style("╰────────────────────────────────────────────────────────────╯").cyan()
+    );
+    println!();
 
     if action == 3 {
-        println!("  Qualities: {}", info.qualities.join(", "));
         return Ok(());
     }
 
@@ -267,10 +397,13 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
 
     if action == 1 && !info.is_live {
         let range_str: String = Input::with_theme(&theme)
-            .with_prompt("Clip range (START-END, e.g. 0:10-0:30 or 00:01:20-00:02:45)")
+            .with_prompt("⏱  Clip range (START-END, e.g. 0:10-0:30 or 00:01:20-00:02:45)")
             .interact_text()?;
         clip_range = Some(parse_clip_range(&range_str)?);
-        let cut_choices = vec!["Precise cut (recommended)", "Fast cut (quicker, no re-encode)"];
+        let cut_choices = vec![
+            "🎯 Precise cut (frame-accurate, keeps 4K on best)",
+            "⚡ Fast cut (quicker, no re-encode)",
+        ];
         fast_cut = Select::with_theme(&theme)
             .with_prompt("Cut mode")
             .items(&cut_choices)
@@ -280,16 +413,16 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
     } else if action == 0 {
         let modes = if info.is_live {
             vec![
-                "Record Live Stream (until Ctrl+C or timer)",
-                "Record Live Stream from Start (DVR)",
-                "Audio Only (MP3)",
-                "Thumbnail Only (Highest Quality)",
+                "🔴 Record Live Stream (until Ctrl+C or timer)",
+                "⏪ Record Live Stream from Start (DVR)",
+                "🎵 Audio Only (MP3)",
+                "🖼  Thumbnail Only (PNG)",
             ]
         } else {
             vec![
-                "Full Video",
-                "Audio Only (MP3)",
-                "Video + High-Quality Thumbnail",
+                "🎬 Full Video",
+                "🎵 Audio Only (MP3)",
+                "🎬 Video + High-Quality Thumbnail (PNG)",
             ]
         };
 
@@ -311,7 +444,7 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
             }
             if !thumb_only {
                 let dur_str: String = Input::with_theme(&theme)
-                    .with_prompt("Recording duration (e.g. 5m, 30s, or blank for manual Ctrl+C)")
+                    .with_prompt("⏱  Recording duration (e.g. 5m, 30s, or blank for manual Ctrl+C)")
                     .allow_empty(true)
                     .interact_text()?;
                 if !dur_str.trim().is_empty() {
@@ -347,8 +480,8 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
     };
 
     let folder_choices = vec![
-        format!("Use default folder ({})", default_dir.display()),
-        "Pick a different folder...".to_string(),
+        format!("📁 Use default folder ({})", default_dir.display()),
+        "🗂  Pick a different folder...".to_string(),
     ];
     let f_idx = Select::with_theme(&theme)
         .with_prompt("Where should this be saved?")
@@ -362,7 +495,7 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
         default_dir
     };
 
-    let opts = DownloadOptions {
+    let mut opts = DownloadOptions {
         url,
         quality,
         clip_range,
@@ -373,9 +506,22 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
         duration,
         thumbnail: save_thumb,
         thumb_only,
-        thumb_format: cfg.default_thumb_format.clone().or_else(|| Some("best".to_string())),
+        thumb_format: cfg
+            .default_thumb_format
+            .clone()
+            .or_else(|| Some("png".to_string())),
         fast_cut,
     };
 
-    run_download(&opts, cfg)
+    if let Err(err) = run_download(&opts, cfg) {
+        let msg = format!("{:#}", err);
+        if opts.cookies_browser.is_none() && is_youtube_bot_check(&msg) {
+            if let Some(browser) = prompt_retry_cookies(&theme)? {
+                opts.cookies_browser = Some(browser);
+                return run_download(&opts, cfg);
+            }
+        }
+        return Err(err);
+    }
+    Ok(())
 }

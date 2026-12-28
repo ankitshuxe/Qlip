@@ -140,6 +140,31 @@ fn apply_platform_flags(args: &mut Vec<String>, _platform: Platform, cookies: Op
     }
 }
 
+/// Returns true when yt-dlp failed due to YouTube's "Sign in to confirm you're not a bot" check.
+pub fn is_youtube_bot_check(err: &str) -> bool {
+    let lower = err.to_lowercase();
+    lower.contains("sign in to confirm")
+        || lower.contains("not a bot")
+        || lower.contains("use --cookies-from-browser")
+}
+
+fn platform_error_hint(platform: Platform, cookies: Option<&str>, err: &str) -> &'static str {
+    if is_youtube_bot_check(err) && cookies.is_none() {
+        "\n\n╭─ YouTube Verification Needed ──────────────────────────────╮\n\
+         │ YouTube asked to verify your session. Retry with your      │\n\
+         │ signed-in browser cookies (completely safe & local):       │\n\
+         │   • Add `--cookies chrome` (or edge / firefox / brave)     │\n\
+         │   • Or save it permanently: `qlip settings --cookies chrome`│\n\
+         ╰────────────────────────────────────────────────────────────╯"
+    } else if platform == Platform::Instagram && cookies.is_none() {
+        "\n\n╭─ Instagram Login Needed ───────────────────────────────────╮\n\
+         │ Try adding `--cookies chrome` (or edge / firefox / brave). │\n\
+         ╰────────────────────────────────────────────────────────────╯"
+    } else {
+        ""
+    }
+}
+
 pub fn fetch_info(url: &str, cookies: Option<&str>, cfg: &QlipConfig) -> Result<MediaInfo> {
     let yt_dlp = require_yt_dlp(cfg)?;
     let platform = Platform::from_url(url);
@@ -160,11 +185,7 @@ pub fn fetch_info(url: &str, cookies: Option<&str>, cfg: &QlipConfig) -> Result<
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let hint = if platform == Platform::Instagram && cookies.is_none() {
-            "\nTip: Instagram often requires login cookies. Try adding `--cookies chrome` (or edge/firefox)."
-        } else {
-            ""
-        };
+        let hint = platform_error_hint(platform, cookies, &stderr);
         bail!("yt-dlp failed:\n{}{}", stderr.trim(), hint);
     }
 
@@ -283,12 +304,15 @@ pub fn build_download_args(opts: &DownloadOptions, ffmpeg_path: Option<&Path>) -
 
     if write_thumb {
         args.push("--write-thumbnail".into());
-        if let Some(ref fmt) = opts.thumb_format {
-            let f_lower = fmt.trim().to_lowercase();
-            if matches!(f_lower.as_str(), "png" | "jpg" | "webp") {
-                args.push("--convert-thumbnails".into());
-                args.push(f_lower);
-            }
+        let f_lower = opts
+            .thumb_format
+            .as_deref()
+            .unwrap_or("png")
+            .trim()
+            .to_lowercase();
+        if matches!(f_lower.as_str(), "png" | "jpg" | "webp") {
+            args.push("--convert-thumbnails".into());
+            args.push(f_lower);
         }
     }
 
@@ -386,12 +410,23 @@ fn format_bytes(bytes: u64) -> String {
 }
 
 fn print_saved_files(files: &[PathBuf]) {
+    if files.is_empty() {
+        return;
+    }
+    println!(
+        "{}",
+        style("╭─ Saved ────────────────────────────────────────────────────╮").green()
+    );
     for f in files {
         let size = fs::metadata(f)
             .map(|m| format!(" ({})", format_bytes(m.len())))
             .unwrap_or_default();
-        println!("  {} {}{}", style("Saved:").cyan().bold(), f.display(), size);
+        println!("  {} {}{}", style("✓").green().bold(), f.display(), style(size).dim());
     }
+    println!(
+        "{}",
+        style("╰────────────────────────────────────────────────────────────╯").green()
+    );
 }
 
 /// Finalize any newly written `.part` files.
@@ -592,7 +627,7 @@ fn try_fast_youtube_thumb(
     let req_fmt = opts
         .thumb_format
         .as_deref()
-        .unwrap_or("best")
+        .unwrap_or("png")
         .to_lowercase();
 
     let final_path = if req_fmt == "png" || req_fmt == "webp" {
@@ -786,13 +821,11 @@ pub fn run_download(opts: &DownloadOptions, cfg: &QlipConfig) -> Result<()> {
             } else {
                 pb.abandon_with_message("Failed");
                 let err_text = stderr_lines.join("\n");
-                let hint = if Platform::from_url(&opts.url) == Platform::Instagram
-                    && opts.cookies_browser.is_none()
-                {
-                    "\nTip: For Instagram, try `--cookies chrome` (or edge/firefox)."
-                } else {
-                    ""
-                };
+                let hint = platform_error_hint(
+                    Platform::from_url(&opts.url),
+                    opts.cookies_browser.as_deref(),
+                    &err_text,
+                );
                 bail!("yt-dlp exited with error:\n{}{}", err_text.trim(), hint);
             }
         }
@@ -877,6 +910,24 @@ mod tests {
         let fast_args = build_download_args(&opts, None);
         let fast_idx = fast_args.iter().position(|a| a == "-f").unwrap() + 1;
         assert!(fast_args[fast_idx].contains("vcodec^=avc1"));
+    }
+
+    #[test]
+    fn test_default_thumb_is_png() {
+        let mut opts = sample_opts();
+        opts.thumb_only = true;
+        opts.thumb_format = None;
+        let args = build_download_args(&opts, None);
+        assert!(args.contains(&"--convert-thumbnails".to_string()));
+        assert!(args.contains(&"png".to_string()));
+    }
+
+    #[test]
+    fn test_is_youtube_bot_check() {
+        assert!(is_youtube_bot_check(
+            "ERROR: [youtube] 0KWKoEOGEdA: Sign in to confirm you're not a bot."
+        ));
+        assert!(!is_youtube_bot_check("ERROR: Video unavailable"));
     }
 
     #[test]
