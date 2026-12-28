@@ -1,6 +1,7 @@
 use crate::config::{
     config_file_path, pick_cookies_file_dialog, pick_folder_dialog, save_config, QlipConfig,
 };
+use crate::nl::{parse_prompt, Intent};
 use crate::runner::{
     fetch_info, is_dpapi_cookie_error, is_youtube_bot_check, require_yt_dlp, run_download,
     DownloadOptions, MediaInfo,
@@ -386,6 +387,250 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
 pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> Result<()> {
     let theme = ColorfulTheme::default();
     print_banner(cfg);
+
+    println!(
+        "{}",
+        style("╭─ Ask Qlip (plain English — no commands to memorize!) ──────╮").cyan()
+    );
+    println!("  Examples:");
+    println!("    • {}", style("download this video https://...").dim());
+    println!("    • {}", style("clip https://... from 55:30 to 55:40").dim());
+    println!("    • {}", style("give me mp3 of https://...").dim());
+    println!("    • {}", style("give me 20 funny shorts from https://...").dim());
+    println!("    • {}", style("thumbnail of https://...").dim());
+    println!(
+        "    • {}",
+        style("settings  |  doctor  |  update  |  menu  |  exit").dim()
+    );
+    println!(
+        "{}",
+        style("╰────────────────────────────────────────────────────────────╯").cyan()
+    );
+
+    let prompt_text: String = Input::with_theme(&theme)
+        .with_prompt("What do you want to do? (or press Enter for menu)")
+        .allow_empty(true)
+        .interact_text()?;
+
+    if !prompt_text.trim().is_empty() {
+        match parse_prompt(&prompt_text) {
+            Some(intent) => {
+                println!(
+                    "  {} {}",
+                    style("⚡ Understood:").cyan().bold(),
+                    style(intent.summary()).bold()
+                );
+                println!();
+                return execute_intent(intent, cfg, run_doctor_fn, &theme);
+            }
+            None => {
+                println!(
+                    "{}",
+                    style("  Couldn't spot a URL or command — opening the visual menu instead.").yellow()
+                );
+                println!();
+            }
+        }
+    }
+
+    run_visual_menu(cfg, run_doctor_fn)
+}
+
+fn execute_intent(
+    intent: Intent,
+    cfg: &mut QlipConfig,
+    run_doctor_fn: fn(&QlipConfig),
+    theme: &ColorfulTheme,
+) -> Result<()> {
+    match intent {
+        Intent::Exit => Ok(()),
+        Intent::Menu => run_visual_menu(cfg, run_doctor_fn),
+        Intent::Settings => run_settings_menu(cfg, run_doctor_fn),
+        Intent::Doctor => {
+            run_doctor_fn(cfg);
+            Ok(())
+        }
+        Intent::Update => {
+            let yt_dlp = require_yt_dlp(cfg)?;
+            println!("{} Updating yt-dlp...", style("==>").cyan().bold());
+            let _ = Command::new(&yt_dlp).arg("-U").status()?;
+            Ok(())
+        }
+        Intent::Info {
+            url,
+            cookies_browser,
+        } => {
+            let ck = cookies_browser.or_else(|| cfg.default_cookies_browser.clone());
+            let info = fetch_info_with_spinner(&url, ck.as_deref(), cfg.default_cookies_file.as_deref(), cfg)?;
+            let dur_label = if info.is_live {
+                style("● LIVE").red().bold().to_string()
+            } else if let Some(d) = info.duration_sec {
+                format_seconds(d)
+            } else {
+                "Unknown".to_string()
+            };
+            println!(
+                "{}",
+                style("╭─ Media Found ──────────────────────────────────────────────╮").cyan()
+            );
+            println!("  Title    : {}", style(&info.title).bold());
+            println!("  Platform : {}  |  Uploader: {}", info.platform.label(), info.uploader);
+            println!("  Length   : {}", dur_label);
+            println!("  Qualities: {}", info.qualities.join(", "));
+            println!(
+                "{}",
+                style("╰────────────────────────────────────────────────────────────╯").cyan()
+            );
+            Ok(())
+        }
+        Intent::Thumb {
+            url,
+            format,
+            cookies_browser,
+            output_dir,
+        } => {
+            let opts = DownloadOptions {
+                url,
+                quality: "thumb".to_string(),
+                clip_range: None,
+                output_dir: output_dir.unwrap_or_else(|| cfg.output_dir.clone()),
+                filename: None,
+                cookies_browser: cookies_browser.or_else(|| cfg.default_cookies_browser.clone()),
+                cookies_file: cfg.default_cookies_file.clone(),
+                live_from_start: false,
+                duration: None,
+                thumbnail: true,
+                thumb_only: true,
+                thumb_format: format
+                    .or_else(|| cfg.default_thumb_format.clone())
+                    .or_else(|| Some("png".to_string())),
+                fast_cut: false,
+            };
+            run_download_with_retry(opts, cfg, theme)
+        }
+        Intent::Shorts {
+            url,
+            clips,
+            topic,
+            focus,
+            layout,
+            section,
+            cookies_browser,
+        } => {
+            let opts = ShortsOptions {
+                url,
+                topic,
+                clips,
+                focus,
+                layout,
+                section,
+                cookies_browser,
+                fast: false,
+            };
+            run_shorts_clipper(&opts, cfg)
+        }
+        Intent::Clip {
+            url,
+            clip_range,
+            quality,
+            fast_cut,
+            thumbnail,
+            thumb_format,
+            cookies_browser,
+            output_dir,
+        } => {
+            let range = match clip_range {
+                Some(r) => r,
+                None => {
+                    let s: String = Input::with_theme(theme)
+                        .with_prompt("⏱  Clip range (START-END, e.g. 0:10-0:30)")
+                        .interact_text()?;
+                    parse_clip_range(&s)?
+                }
+            };
+            let opts = DownloadOptions {
+                url,
+                quality: quality.unwrap_or_else(|| cfg.default_quality.clone()),
+                clip_range: Some(range),
+                output_dir: output_dir.unwrap_or_else(|| cfg.effective_clips_dir()),
+                filename: None,
+                cookies_browser: cookies_browser.or_else(|| cfg.default_cookies_browser.clone()),
+                cookies_file: cfg.default_cookies_file.clone(),
+                live_from_start: false,
+                duration: None,
+                thumbnail,
+                thumb_only: false,
+                thumb_format: thumb_format
+                    .or_else(|| cfg.default_thumb_format.clone())
+                    .or_else(|| Some("png".to_string())),
+                fast_cut,
+            };
+            run_download_with_retry(opts, cfg, theme)
+        }
+        Intent::Download {
+            url,
+            quality,
+            duration,
+            cookies_browser,
+            thumbnail,
+            thumb_format,
+            live_from_start,
+            output_dir,
+        } => {
+            let opts = DownloadOptions {
+                url,
+                quality: quality.unwrap_or_else(|| cfg.default_quality.clone()),
+                clip_range: None,
+                output_dir: output_dir.unwrap_or_else(|| cfg.output_dir.clone()),
+                filename: None,
+                cookies_browser: cookies_browser.or_else(|| cfg.default_cookies_browser.clone()),
+                cookies_file: cfg.default_cookies_file.clone(),
+                live_from_start,
+                duration,
+                thumbnail,
+                thumb_only: false,
+                thumb_format: thumb_format
+                    .or_else(|| cfg.default_thumb_format.clone())
+                    .or_else(|| Some("png".to_string())),
+                fast_cut: false,
+            };
+            run_download_with_retry(opts, cfg, theme)
+        }
+    }
+}
+
+fn run_download_with_retry(
+    mut opts: DownloadOptions,
+    cfg: &QlipConfig,
+    theme: &ColorfulTheme,
+) -> Result<()> {
+    if let Err(err) = run_download(&opts, cfg) {
+        let msg = format!("{:#}", err);
+        let dpapi = is_dpapi_cookie_error(&msg);
+        let bot = is_youtube_bot_check(&msg)
+            && opts.cookies_browser.is_none()
+            && opts.cookies_file.is_none();
+        if dpapi || bot {
+            match prompt_retry_cookies(theme, dpapi)? {
+                CookieChoice::File(p) => {
+                    opts.cookies_file = Some(p);
+                    return run_download(&opts, cfg);
+                }
+                CookieChoice::Browser(b) => {
+                    opts.cookies_browser = Some(b);
+                    opts.cookies_file = None;
+                    return run_download(&opts, cfg);
+                }
+                CookieChoice::Cancel => {}
+            }
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn run_visual_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> Result<()> {
+    let theme = ColorfulTheme::default();
 
     let home_items = vec![
         "🎬 Download a video, audio (MP3), or live stream",
