@@ -1,181 +1,168 @@
+<div align="center">
+
 # Qlip
 
-A fast, CMD-native Rust CLI for downloading, clipping, and recording videos, audio, and livestreams from YouTube, YouTube Live, Twitch Live & VODs, Instagram, Kick, and other `yt-dlp`-supported platforms.
+**A fast, beginner-friendly CLI to download, clip & grab thumbnails from YouTube, Shorts, Twitch, Kick & Instagram.**
 
-## Features
+[![Release](https://img.shields.io/github/v/release/ankitshuxe/Qlip?include_prereleases&style=flat-square)](https://github.com/ankitshuxe/Qlip/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square)](#install)
+[![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange?style=flat-square)](#build-from-source)
 
-- **Direct & Interactive Modes** — Run `qlip` with no arguments for a guided CMD wizard, or pass a URL and flags directly.
-- **High-Quality Thumbnails** — Save the highest-resolution thumbnail alongside video/audio (`-t` / `--thumbnail`) or standalone (`qlip thumb <URL>`), defaulting to original lossless quality (`best`) with optional `png`, `jpg`, or `webp`.
-- **Fast Stream-Copy Clipping** — Use `--clip START-END` for frame-accurate cuts or add `--fast-cut` to skip re-encoding.
-- **Live Stream Recording** — Record active YouTube and Twitch livestreams with optional `--duration` timers, `--live-from-start`, clean Windows process-tree shutdown, and automatic `.part` → `.mp4` finalization.
-- **Vertical Video Aware** — Orientation-aware `-q <N>p` selection ensures YouTube Shorts and Instagram Reels download true `720x1280` / `1080x1920` instead of downscaling.
-- **Audio Extraction** — Extract 192kbps MP3 audio with `-q mp3`.
-- **Platform-Aware Defaults** — Uses `yt-dlp`'s automatic client selection for YouTube and Kick (automatically uses browser impersonation when `curl_cffi` is installed without crashing when it isn't).
-- **Browser Cookies Support** — Use `--cookies chrome|edge|firefox|brave` for login-gated or rate-limited content.
-- **Persistent Config, Diagnostics & Updates** — Save defaults in `config.toml` via `qlip config`, check `yt-dlp`/`ffmpeg`/`ffprobe` health with `qlip doctor`, and upgrade `yt-dlp` with `qlip update`.
+[Install](#install) · [Quick Start](#quick-start) · [Commands](#commands) · [Settings](#settings) · [Docs](documentation/README.md)
 
-## Prerequisites
+</div>
 
-Qlip orchestrates two external media tools on Windows:
+---
 
-- [`yt-dlp`](https://github.com/yt-dlp/yt-dlp)
-- [`ffmpeg`](https://ffmpeg.org/)
+```text
+> qlip
+QLIP  Easy Video, Clip & Thumbnail Downloader
 
-Install both with WinGet:
+? What would you like to do?
+> Download a video, audio (MP3), or live stream
+  Clip a short part of a video (Start - End)
+  Download highest-quality thumbnail only
+  Inspect video / stream info
+  Settings (pick save folders, quality, cookies, updates)
+  Exit
+```
+
+No flags to memorize — just run `qlip` for the guided menu, or use one of the 5 simple commands below.
+
+## Highlights
+
+- **5 simple commands** — `qlip`, `get`, `clip`, `thumb`, and `settings` (no complicated syntax).
+- **Visual folder picker** — Set separate **Downloads** and **Clips** folders right from `qlip settings`.
+- **High-quality thumbnails (~10× faster on YouTube)** — Max-resolution thumbnails by default (`best`, `png`, `jpg`, `webp`) via parallel direct `i.ytimg.com` fetching with `yt-dlp` fallback.
+- **Fast clipping & 4K preservation** — Frame-accurate clips keep full 4K/1440p on `-q best`; add `--fast-cut` for instant stream-copy cuts.
+- **Vertical video aware** — Shorts and Reels download true `720×1280` / `1080×1920` instead of downscaling.
+- **Clean live recording** — Timed `--duration` recordings finalize cleanly from `.part` to `.mp4` and terminate the full process tree on Windows.
+- **Tiny native binary** — `qlip.exe` starts in **~16 ms** (~1.4 MB zipped installer).
+
+## Supported Platforms
+
+| Platform | Video / VOD | Clip | Live Recording | Thumbnail |
+|---|:---:|:---:|:---:|:---:|
+| YouTube | ✅ | ✅ | — | ✅ (fast-path) |
+| YouTube Shorts | ✅ | ✅ | — | ✅ (fast-path) |
+| YouTube Live | — | — | ✅ | ✅ (fast-path) |
+| Twitch Live & VOD | ✅ | ✅ | ✅ | ✅ |
+| Instagram Reels | ✅ | ✅ | — | ✅ |
+| Kick Live | — | — | ✅ | *(stream-dependent)* |
+
+> Works on any other site supported by [`yt-dlp`](https://github.com/yt-dlp/yt-dlp). For login-gated posts (e.g., some Instagram links), pass `--cookies chrome|edge|firefox|brave`.
+
+## Install
+
+### Option 1: Easy Windows Installer (Recommended)
+
+1. Download **`qlip-windows-x86_64.zip`** from the [Releases](https://github.com/ankitshuxe/Qlip/releases) page and extract it.
+2. Double-click **`install.bat`**.
+   - Checks your system for `yt-dlp` and `ffmpeg`.
+   - Installs anything missing automatically via `winget` (or `pip` fallback for `yt-dlp`).
+   - Installs `qlip.exe` to `%LOCALAPPDATA%\Programs\Qlip` (no Admin required) and adds it to your `PATH`.
+3. Open a new Command Prompt and run `qlip`.
+
+To uninstall, double-click **`uninstall.bat`**.
+
+<details>
+<summary><b>Option 2: Build from Source (Rust)</b></summary>
+
+<br>
+
+Requires Rust (`cargo` / `rustc`), `yt-dlp`, and `ffmpeg`:
 
 ```cmd
 winget install yt-dlp.yt-dlp
 winget install Gyan.FFmpeg
-```
 
-Verify detection with:
-
-```cmd
-qlip doctor
-```
-
-## Installation from Source
-
-Requires Rust (`cargo` and `rustc`).
-
-```cmd
 git clone https://github.com/ankitshuxe/Qlip.git
 cd Qlip
 cargo build --release
 copy /Y target\release\qlip.exe "%USERPROFILE%\.cargo\bin\qlip.exe"
 ```
 
-> **Windows GNU toolchain note:** If using `stable-x86_64-pc-windows-gnu` without a system-wide MinGW install, add Rust's self-contained MinGW binaries to `PATH` before building:
->
-> ```cmd
-> set PATH=%USERPROFILE%\.rustup\toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained;%PATH%
-> cargo build --release
-> ```
+To build the distributable installer ZIP:
 
-Make sure `%USERPROFILE%\.cargo\bin` is in your Windows `PATH`.
+```cmd
+powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-package.ps1
+```
+
+</details>
 
 ## Quick Start
 
 ```cmd
-:: Launch interactive wizard
+:: Guided interactive menu (best for beginners)
 qlip
 
-:: Download best quality MP4
-qlip "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+:: Download best quality video
+qlip get "https://www.youtube.com/watch?v=..."
 
-:: Clip a specific segment at 1080p
-qlip dl "https://www.youtube.com/watch?v=..." --clip 00:01:20-00:02:45 -q 1080p
+:: Extract 192kbps MP3 audio
+qlip get "https://www.youtube.com/watch?v=..." -q mp3
 
-:: Extract MP3 audio
-qlip dl "https://www.youtube.com/watch?v=..." -q mp3
+:: Clip a segment (auto-saves to your Clips folder)
+qlip clip "https://www.youtube.com/watch?v=..." -r 0:10-0:30
 
-:: Record a Twitch or YouTube livestream for 5 minutes
-qlip dl "https://www.twitch.tv/streamer" --duration 5m
+:: Fast stream-copy clip (zero re-encoding)
+qlip clip "https://www.youtube.com/watch?v=..." -r 0:10-0:30 --fast-cut
 
-:: Record YouTube Live from start (when DVR is enabled)
-qlip dl "https://www.youtube.com/watch?v=..." --live-from-start
-
-:: Download an Instagram Reel with browser cookies
-qlip dl "https://www.instagram.com/reel/..." --cookies chrome
-
-:: Download highest-quality thumbnail only (original format by default)
+:: Download highest-quality thumbnail only (or add -f png)
 qlip thumb "https://www.youtube.com/watch?v=..."
 
-:: Download thumbnail as lossless PNG
-qlip thumb "https://www.youtube.com/watch?v=..." -f png
+:: Record a Twitch, YouTube, or Kick livestream for 5 minutes
+qlip get "https://www.twitch.tv/streamer" --duration 5m
 
-:: Clip + save thumbnail in one command
-qlip dl "https://www.youtube.com/watch?v=..." --clip 0:00-0:10 -t
-
-:: Fast stream-copy clip (skip keyframe re-encoding)
-qlip dl "https://www.youtube.com/watch?v=..." --clip 0:00-0:30 --fast-cut
-
-:: Check environment and update yt-dlp
-qlip doctor
-qlip update
-
-:: Inspect video metadata and available resolutions
-qlip info "https://www.youtube.com/watch?v=..."
+:: Open the interactive settings menu (pick save folders visually)
+qlip settings
 ```
 
-## 5 Easy Main Commands
+## Commands
 
 | Command | Alias | Description |
 |---|---|---|
-| `qlip` | — | Guided home menu (no flags to memorize!) |
-| `qlip get <URL> [FLAGS]` | `dl`, `download` | Download a video, audio (MP3), or livestream |
+| `qlip` | — | Guided home menu (download, clip, thumbnail, info, settings) |
+| `qlip get <URL> [FLAGS]` | `dl`, `download` | Download a video, audio (`-q mp3`), or live stream |
 | `qlip clip <URL> -r START-END` | — | Clip a segment (saves to your **Clips folder**) |
 | `qlip thumb <URL> [FLAGS]` | — | Download highest-quality thumbnail only |
-| `qlip settings [FLAGS]` | `config` | Interactive settings menu (pick Downloads & Clips folders visually, quality, cookies, updates) |
+| `qlip settings [FLAGS]` | `config` | Interactive settings menu (Downloads & Clips folders, defaults, updates) |
 
-Handy utilities (also accessible from `qlip` and `qlip settings`):
+**Utilities** (also accessible from `qlip` and `qlip settings`):
 
 | Command | Description |
 |---|---|
-| `qlip info <URL>` | Show title, uploader, duration/live status, and available resolutions |
-| `qlip doctor` | Check `yt-dlp`, `ffmpeg`, and `ffprobe` availability and version age |
+| `qlip info <URL>` | Inspect title, uploader, live/VOD status, and available resolutions |
+| `qlip doctor` | Verify `yt-dlp`, `ffmpeg`, `ffprobe`, and warn if `yt-dlp` is >90 days old |
 | `qlip update` | Upgrade `yt-dlp` via `yt-dlp -U` |
 
-### Common `qlip dl` Flags
+### Common Flags
 
 | Flag | Short | Description |
 |---|---|---|
 | `--quality <Q>` | `-q` | `best`, `2160p`, `1440p`, `1080p`, `720p`, `480p`, `360p`, `mp3` |
-| `--clip <START-END>` | `-c` | Precise time range (`SS`, `MM:SS`, or `HH:MM:SS`) |
-| `--output <DIR>` | `-o` | Custom output directory |
+| `--clip <START-END>` | `-c` | Time range (`SS`, `MM:SS`, or `HH:MM:SS`) |
+| `--output <DIR>` | `-o` | Override output directory for this run |
 | `--name <NAME>` | `-n` | Custom output filename (without extension) |
-| `--cookies <BROWSER>` | | Read cookies from `chrome`, `edge`, `firefox`, or `brave` |
+| `--cookies <BROWSER>` | | Use cookies from `chrome`, `edge`, `firefox`, or `brave` |
+| `--duration <TIME>` | `-d` | Stop live recording after duration (`30s`, `5m`, `1h`) |
 | `--live-from-start` | | Record YouTube Live from the beginning (DVR) |
-| `--duration <TIME>` | `-d` | Stop live recording after duration (`30s`, `5m`, `1h30m`) |
-| `--thumbnail` | `-t` | Also save the highest-quality thumbnail alongside media |
-| `--thumb-only` | | Download only the thumbnail (skip video/audio) |
-| `--thumb-format <FMT>` | | `best` (original, default), `png`, `jpg`, or `webp` |
+| `--thumbnail` | `-t` | Also save the highest-quality thumbnail |
+| `--thumb-format <FMT>` | | `best` (default), `png`, `jpg`, or `webp` |
 | `--fast-cut` | | Faster stream-copy clip (skips keyframe re-encoding) |
 
-## Settings (Downloads & Clips Folders)
+## Settings
 
-Run `qlip settings` with no flags to open an easy interactive menu (with a native Windows folder picker dialog), or use flags directly:
+Run `qlip settings` with no flags to use the interactive menu and Windows folder picker, or script it directly:
 
 ```cmd
-:: Open interactive settings menu (recommended for beginners)
-qlip settings
-
-:: Show current settings and file path
 qlip settings --show
-
-:: Open Windows folder picker to choose where Downloads and Clips are saved
 qlip settings --pick-output
 qlip settings --pick-clips
-
-:: Set separate folders and defaults from CMD
-qlip settings --output D:\Videos\Qlip --clips-output D:\Videos\QlipClips --quality 1080p --thumb-format best
-
-:: Set default cookies browser (use "none" to clear)
-qlip settings --cookies chrome
-
-:: Reset to defaults
+qlip settings --output D:\Videos\Qlip --clips-output D:\Videos\QlipClips --quality 1080p
+qlip settings --thumb-format best --cookies chrome
 qlip settings --reset
-```
-
-## Project Structure
-
-```text
-Qlip/
-├── Cargo.toml
-├── Cargo.lock
-├── documentation/          # Full CLI docs
-│   ├── README.md
-│   ├── installation.md
-│   ├── usage.md
-│   ├── architecture.md
-│   └── configuration.md
-└── src/
-    ├── main.rs             # CLI entrypoint (clap parser, subcommands, doctor)
-    ├── config.rs           # Persistent TOML configuration
-    ├── interactive.rs      # Interactive CMD wizard
-    ├── platform.rs         # URL platform detection & flags
-    ├── runner.rs           # yt-dlp / ffmpeg discovery, execution & progress
-    └── time_util.rs        # Time, clip range, and duration parsing + tests
 ```
 
 ## Documentation
@@ -185,3 +172,8 @@ Qlip/
 - [Usage & Commands](documentation/usage.md)
 - [Architecture & Internals](documentation/architecture.md)
 - [Configuration & Troubleshooting](documentation/configuration.md)
+- [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+
+## License
+
+Licensed under the [MIT License](LICENSE).
