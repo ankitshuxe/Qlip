@@ -1,5 +1,6 @@
-venv/
-instance/
-__pycache__/
-downloads/
-*.pyc
+/target
+*.mp4
+*.mp3
+*.part
+*.ytdl
+.DS_Store
