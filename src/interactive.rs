@@ -384,56 +384,104 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
     Ok(())
 }
 
-pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> Result<()> {
-    let theme = ColorfulTheme::default();
-    print_banner(cfg);
-
+fn print_prompt_guide() {
+    println!();
     println!(
         "{}",
-        style("╭─ Ask Qlip (plain English — no commands to memorize!) ──────╮").cyan()
+        style("╭─ Qlip Prompt Guide (plain English examples) ───────────────╮").cyan()
     );
-    println!("  Examples:");
-    println!("    • {}", style("download this video https://...").dim());
-    println!("    • {}", style("clip https://... from 55:30 to 55:40").dim());
-    println!("    • {}", style("give me mp3 of https://...").dim());
-    println!("    • {}", style("give me 20 funny shorts from https://...").dim());
-    println!("    • {}", style("thumbnail of https://...").dim());
-    println!(
-        "    • {}",
-        style("settings  |  doctor  |  update  |  menu  |  exit").dim()
-    );
+    println!("  {} Download a video:", style("🎬").bold());
+    println!("     {}", style("download this https://...").green());
+    println!("     {}", style("I want you to download me this https://... in 1080p").green());
+    println!("     {}", style("give me mp4 of https://... 720p").green());
+    println!();
+    println!("  {} Download audio (MP3):", style("🎵").bold());
+    println!("     {}", style("grab me the mp3 audio of https://...").green());
+    println!();
+    println!("  {} Clip a specific part:", style("✂️ ").bold());
+    println!("     {}", style("clip this stream https://... from 55:30 to 55:40").green());
+    println!("     {}", style("cut between 1:20 and 2:45 https://... fast").green());
+    println!();
+    println!("  {} Auto-generate vertical 9:16 Shorts:", style("🤖").bold());
+    println!("     {}", style("give me 20 funny shorts from this stream https://...").green());
+    println!("     {}", style("make 10 viral coding shorts from https://...").green());
+    println!();
+    println!("  {} Record a live stream:", style("🔴").bold());
+    println!("     {}", style("record this live https://... for 5 minutes").green());
+    println!();
+    println!("  {} Download PNG thumbnail:", style("🖼 ").bold());
+    println!("     {}", style("give me thumbnail of https://...").green());
+    println!();
+    println!("  {} Direct shortcuts:", style("⚡").bold());
+    println!("     {}", style("settings  |  doctor  |  update  |  menu  |  exit").dim());
     println!(
         "{}",
         style("╰────────────────────────────────────────────────────────────╯").cyan()
     );
+    println!();
+}
 
-    let prompt_text: String = Input::with_theme(&theme)
-        .with_prompt("What do you want to do? (or press Enter for menu)")
-        .allow_empty(true)
-        .interact_text()?;
+pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> Result<()> {
+    let theme = ColorfulTheme::default();
+    print_banner(cfg);
 
-    if !prompt_text.trim().is_empty() {
-        match parse_prompt(&prompt_text) {
-            Some(intent) => {
-                println!(
-                    "  {} {}",
-                    style("⚡ Understood:").cyan().bold(),
-                    style(intent.summary()).bold()
-                );
+    loop {
+        let buttons = vec![
+            "✨ Ask Qlip     (type what you want in plain English)",
+            "📖 Guide        (prompt examples, commands & tips)",
+            "⚙  Settings     (pick save folders, quality, cookies, updates)",
+        ];
+
+        let choice = Select::with_theme(&theme)
+            .with_prompt("Choose an option (Ctrl+C to exit)")
+            .items(&buttons)
+            .default(0)
+            .interact()?;
+
+        match choice {
+            0 => {
                 println!();
-                return execute_intent(intent, cfg, run_doctor_fn, &theme);
+                let prompt_text: String = Input::with_theme(&theme)
+                    .with_prompt("Tell Qlip what you want (paste a link + plain English)")
+                    .allow_empty(true)
+                    .interact_text()?;
+
+                if prompt_text.trim().is_empty() {
+                    continue;
+                }
+
+                match parse_prompt(&prompt_text) {
+                    Some(Intent::Exit) => return Ok(()),
+                    Some(Intent::Menu) => return run_visual_menu(cfg, run_doctor_fn),
+                    Some(Intent::Settings) => {
+                        run_settings_menu(cfg, run_doctor_fn)?;
+                    }
+                    Some(intent) => {
+                        println!(
+                            "  {} {}",
+                            style("⚡ Understood:").cyan().bold(),
+                            style(intent.summary()).bold()
+                        );
+                        println!();
+                        return execute_intent(intent, cfg, run_doctor_fn, &theme);
+                    }
+                    None => {
+                        println!(
+                            "{}",
+                            style("  Couldn't spot a URL or command — check the Guide or try again.").yellow()
+                        );
+                        println!();
+                    }
+                }
             }
-            None => {
-                println!(
-                    "{}",
-                    style("  Couldn't spot a URL or command — opening the visual menu instead.").yellow()
-                );
-                println!();
+            1 => {
+                print_prompt_guide();
+            }
+            _ => {
+                run_settings_menu(cfg, run_doctor_fn)?;
             }
         }
     }
-
-    run_visual_menu(cfg, run_doctor_fn)
 }
 
 fn execute_intent(
