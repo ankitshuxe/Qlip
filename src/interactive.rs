@@ -5,6 +5,7 @@ use crate::runner::{
     fetch_info, is_dpapi_cookie_error, is_youtube_bot_check, require_yt_dlp, run_download,
     DownloadOptions, MediaInfo,
 };
+use crate::shorts::{run_shorts_clipper, ShortsOptions};
 use crate::time_util::{format_seconds, parse_clip_range, parse_duration_str};
 use anyhow::Result;
 use console::style;
@@ -389,6 +390,7 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
     let home_items = vec![
         "🎬 Download a video, audio (MP3), or live stream",
         "✂️  Clip a short part of a video (Start - End)",
+        "🤖 Auto-Shorts Clipper (best 20 vertical 9:16 Shorts from stream)",
         "🖼  Download highest-quality thumbnail (PNG)",
         "ℹ  Inspect video / stream info",
         "⚙  Settings (pick save folders, quality, cookies, updates)",
@@ -402,8 +404,68 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
         .interact()?;
 
     match action {
-        4 => return run_settings_menu(cfg, run_doctor_fn),
-        5 => return Ok(()),
+        2 => {
+            let url: String = Input::with_theme(&theme)
+                .with_prompt("🔗 Paste stream / VOD URL (YouTube, Twitch, Kick)")
+                .interact_text()?;
+            let topic: String = Input::with_theme(&theme)
+                .with_prompt("🏷  Topic (e.g. coding, GTA 6, Valorant, podcast)")
+                .default("highlights".to_string())
+                .interact_text()?;
+            let clips_str: String = Input::with_theme(&theme)
+                .with_prompt("🔢 How many best Shorts? (e.g. 5, 10, 20)")
+                .default("20".to_string())
+                .interact_text()?;
+            let clips: u32 = clips_str.trim().parse().unwrap_or(20).max(1);
+            let focus: String = Input::with_theme(&theme)
+                .with_prompt("🎯 Focus (optional, e.g. funny moments, fails, building)")
+                .allow_empty(true)
+                .interact_text()?;
+            let section: String = Input::with_theme(&theme)
+                .with_prompt("⏱  Section only? (optional, e.g. 0:30:00-1:30:00, blank = whole stream)")
+                .allow_empty(true)
+                .interact_text()?;
+            let layout_choices = vec![
+                "stack (facecam on top + gameplay/screen on bottom, like Shorts)",
+                "auto (picks stack / crop / blur automatically)",
+                "crop (follows face full-screen)",
+                "blur (full frame over blurred background)",
+            ];
+            let l_idx = Select::with_theme(&theme)
+                .with_prompt("📱 Vertical 9:16 layout")
+                .items(&layout_choices)
+                .default(0)
+                .interact()?;
+            let layout = match l_idx {
+                1 => "auto",
+                2 => "crop",
+                3 => "blur",
+                _ => "stack",
+            }
+            .to_string();
+
+            let opts = ShortsOptions {
+                url: url.trim().to_string(),
+                topic: topic.trim().to_string(),
+                clips,
+                focus: if focus.trim().is_empty() {
+                    None
+                } else {
+                    Some(focus.trim().to_string())
+                },
+                layout,
+                section: if section.trim().is_empty() {
+                    None
+                } else {
+                    Some(section.trim().to_string())
+                },
+                cookies_browser: cfg.default_cookies_browser.clone(),
+                fast: false,
+            };
+            return run_shorts_clipper(&opts, cfg);
+        }
+        5 => return run_settings_menu(cfg, run_doctor_fn),
+        6 => return Ok(()),
         _ => {}
     }
 
@@ -480,7 +542,7 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
     );
     println!();
 
-    if action == 3 {
+    if action == 4 {
         return Ok(());
     }
 
@@ -488,7 +550,7 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
     let mut live_from_start = false;
     let mut duration = None;
     let mut forced_mp3 = false;
-    let mut thumb_only = action == 2;
+    let mut thumb_only = action == 3;
     let mut save_thumb = thumb_only;
     let mut fast_cut = false;
 

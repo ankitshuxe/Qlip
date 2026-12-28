@@ -2,6 +2,7 @@ mod config;
 mod interactive;
 mod platform;
 mod runner;
+mod shorts;
 mod time_util;
 
 use anyhow::Result;
@@ -10,6 +11,7 @@ use config::{load_config, pick_folder_dialog, save_config, QlipConfig};
 use console::style;
 use interactive::{print_settings, run_interactive, run_settings_menu};
 use runner::{check_ffmpeg, check_ffprobe, fetch_info, find_binary, require_yt_dlp, run_download, DownloadOptions};
+use shorts::{run_shorts_clipper, ShortsOptions};
 use std::path::PathBuf;
 use std::process::Command;
 use time_util::{format_seconds, parse_clip_range, parse_duration_str};
@@ -114,6 +116,34 @@ enum Commands {
         /// Path to a Netscape cookies.txt file (best for Chrome/Edge on Windows)
         #[arg(long)]
         cookies_file: Option<PathBuf>,
+    },
+
+    /// Auto-generate vertical 9:16 Shorts from a full stream (facecam on top, title banner, captions)
+    #[command(visible_alias = "auto")]
+    Shorts {
+        /// Stream or VOD URL (YouTube, Twitch, Kick)
+        url: String,
+        /// Topic of the stream (e.g. "GTA 6", "coding", "Valorant", "podcast")
+        #[arg(short, long, default_value = "highlights")]
+        topic: String,
+        /// Number of best Shorts to generate (e.g. 5, 10, 20)
+        #[arg(short = 'c', long, default_value_t = 20)]
+        clips: u32,
+        /// Extra direction for AI picking (e.g. "funny moments, rage, building cool stuff")
+        #[arg(long)]
+        focus: Option<String>,
+        /// Vertical 9:16 layout: auto, stack (facecam top + screen bottom), crop, or blur
+        #[arg(long, default_value = "stack")]
+        layout: String,
+        /// Only scan a section of the stream (h:mm:ss-h:mm:ss)
+        #[arg(long)]
+        section: Option<String>,
+        /// Browser cookies (e.g. firefox, chrome)
+        #[arg(long)]
+        cookies: Option<String>,
+        /// Use hardware video encoding when available
+        #[arg(long)]
+        fast: bool,
     },
 
     /// Easy settings menu (pick save folders, quality, cookies, check setup, updates)
@@ -403,6 +433,28 @@ fn main() -> Result<()> {
                 fast_cut: false,
             };
             run_download(&opts, &cfg)
+        }
+        Some(Commands::Shorts {
+            url,
+            topic,
+            clips,
+            focus,
+            layout,
+            section,
+            cookies,
+            fast,
+        }) => {
+            let opts = ShortsOptions {
+                url,
+                topic,
+                clips,
+                focus,
+                layout,
+                section,
+                cookies_browser: cookies,
+                fast,
+            };
+            run_shorts_clipper(&opts, &cfg)
         }
         Some(Commands::Settings {
             show,
