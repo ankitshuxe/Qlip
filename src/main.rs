@@ -1,23 +1,40 @@
+mod ass;
+mod captions;
 mod compile;
 mod config;
+mod ffmpeg;
 mod interactive;
 mod nl;
 mod platform;
 mod runner;
 mod shorts;
 mod time_util;
+mod timeline;
+mod workspace;
 
 use anyhow::Result;
+use ass::{generate_kinetic_ass, KineticAssOptions, WordTimestamp};
+use captions::{fetch_youtube_captions, render_transcript, slice_words, CaptionsMode, TranscriptFormat};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use compile::{run_compile, CompileOptions};
 use config::{load_config, pick_folder_dialog, save_config, QlipConfig};
 use console::style;
+use ffmpeg::{burn_subtitles, cut_video, mix_bgm, probe_video, reframe_video, splice_timeline, AspectPreset};
 use interactive::{print_settings, run_interactive, run_settings_menu};
-use runner::{check_ffmpeg, check_ffprobe, fetch_info, find_binary, require_yt_dlp, run_download, DownloadOptions};
+use runner::{
+    check_ffmpeg, check_ffprobe, fetch_info, find_binary, install_hint_ffmpeg, install_hint_yt_dlp,
+    require_yt_dlp, run_download, DownloadOptions,
+};
 use shorts::{run_shorts_clipper, ShortsOptions};
+use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use time_util::{format_seconds, parse_clip_range, parse_duration_str};
+use timeline::{
+    load_timeline_file, parse_range_list, remap_timeline_word_timestamps, resolve_timeline,
+    timeline_suffix, TimeWindow,
+};
+use workspace::{dir_stats, Workspace};
 
 #[derive(Parser)]
 #[command(
@@ -226,16 +243,160 @@ enum Commands {
         reset: bool,
     },
 
-    /// Inspect video or stream metadata and available qualities
+    /// Inspect video/stream metadata OR Qlip workspace info (`qlip info --json`)
     Info {
-        /// Media URL
-        url: String,
+        /// Media URL (omit to inspect Qlip workspace paths & cached assets)
+        url: Option<String>,
+        /// Output workspace info as JSON (for AI agents & scripts)
+        #[arg(long)]
+        json: bool,
         /// Browser to read cookies from (chrome, edge, firefox, brave)
         #[arg(long)]
         cookies: Option<String>,
-        /// Path to a Netscape cookies.txt file (best for Chrome/Edge on Windows)
+        /// Path to a Netscape cookies.txt file
         #[arg(long)]
         cookies_file: Option<PathBuf>,
+    },
+
+    /// List cached workspace assets (downloads, transcripts, segments, output, all)
+    #[command(visible_alias = "ls")]
+    List {
+        /// Asset category: downloads, transcripts, segments, output, or all
+        #[arg(default_value = "all")]
+        category: String,
+        /// Output list as JSON (for AI agents & scripts)
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Export a timed transcript (TXT, SRT, VTT, JSON) from a YouTube URL or JSON file (captions first!)
+    Transcript {
+        /// YouTube URL or path to a word-timestamp JSON file
+        source: String,
+        /// Spoken language code (e.g. en, hi, id, es)
+        #[arg(short, long, default_value = "en")]
+        lang: String,
+        /// Export format: txt, srt, vtt, or json
+        #[arg(short, long, default_value = "txt")]
+        format: String,
+        /// YouTube captions mode: auto, only, or off
+        #[arg(long, default_value = "auto")]
+        captions: String,
+        /// Optional time range (START-END, times in output start at 0)
+        #[arg(short, long)]
+        range: Option<String>,
+        /// Output file path (defaults to workspace transcripts folder)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Browser to read cookies from
+        #[arg(long)]
+        cookies: Option<String>,
+        /// Path to a Netscape cookies.txt file
+        #[arg(long)]
+        cookies_file: Option<PathBuf>,
+    },
+
+    /// Cut or splice a local video (`--timeline` / `--skip` supported in one FFmpeg pass)
+    Cut {
+        /// Local video path
+        video: PathBuf,
+        /// Single time range (START-END)
+        #[arg(short, long)]
+        range: Option<String>,
+        /// Hook-first timeline segments in play order (e.g. "1:30-1:35 + 0:00-0:15")
+        #[arg(long, alias = "ranges")]
+        timeline: Option<String>,
+        /// JSON manifest file of segments ([{ "start", "end"|"duration", "tag"? }])
+        #[arg(long)]
+        timeline_file: Option<PathBuf>,
+        /// Windows to skip/exclude (e.g. "0:06-0:14, 1:10-1:20")
+        #[arg(long, alias = "exclude")]
+        skip: Option<String>,
+        /// Re-encode single range with libx264 (multi-segment always re-encodes frame-accurately)
+        #[arg(long)]
+        reencode: bool,
+        /// Output MP4 path
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+
+    /// Splice segments in play order and re-time an existing word-timestamp JSON onto the result
+    Stitch {
+        /// Local video path
+        video: PathBuf,
+        /// Base range to cut `--skip` windows out of
+        #[arg(short, long)]
+        range: Option<String>,
+        /// Segments in play order (e.g. "1:30-1:35 + 0:00-0:15")
+        #[arg(long, alias = "ranges")]
+        timeline: Option<String>,
+        /// JSON manifest file of segments
+        #[arg(long)]
+        timeline_file: Option<PathBuf>,
+        /// Windows to skip/exclude
+        #[arg(long, alias = "exclude")]
+        skip: Option<String>,
+        /// Source word-timestamp JSON to re-time onto the stitched clip
+        #[arg(long)]
+        subtitles: Option<PathBuf>,
+        /// Where to write re-timed word-timestamp JSON
+        #[arg(long)]
+        output_subtitles: Option<PathBuf>,
+        /// Output MP4 path
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+
+    /// Reframe a local video to 9:16, 1:1, 4:5, 16:9, 4:3, or custom W:H
+    #[command(visible_alias = "reframe")]
+    Crop {
+        /// Local video path
+        video: PathBuf,
+        /// Target aspect ratio (9:16, 1:1, 4:5, 16:9, 4:3, or W:H)
+        #[arg(short, long, default_value = "9:16")]
+        aspect: String,
+        /// Framing mode: blur, center, pad, or stretch
+        #[arg(short, long, default_value = "blur")]
+        mode: String,
+        /// Output MP4 path
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+
+    /// Burn kinetic ASS subtitles (from .ass or word-timestamp .json) and optionally mix ducked BGM
+    Subtitle {
+        /// Local video path
+        video: PathBuf,
+        /// Path to .ass file or word-timestamp .json file
+        #[arg(short, long, alias = "timestamps")]
+        sub: PathBuf,
+        /// Typography style preset: default, hormozi, storyteller, cinematic, standard
+        #[arg(long, default_value = "default")]
+        style: String,
+        /// Font size override
+        #[arg(long)]
+        font_size: Option<u32>,
+        /// Inactive text color override (ASS hex, e.g. "&H00FFFFFF")
+        #[arg(long)]
+        primary_color: Option<String>,
+        /// Active word highlight color override (ASS hex, e.g. "&H0000FF00")
+        #[arg(long)]
+        highlight_color: Option<String>,
+        /// Disable pop-scale animation (eliminates vertical line-height jitter in libass)
+        #[arg(long)]
+        no_scale: bool,
+        /// Optional background music track to loop and mix
+        #[arg(long)]
+        bgm: Option<PathBuf>,
+        /// BGM volume multiplier (default: 0.10)
+        #[arg(long, default_value_t = 0.10)]
+        bgm_volume: f64,
+        /// Disable sidechain audio ducking (constant volume BGM)
+        #[arg(long)]
+        no_ducking: bool,
+        /// Output MP4 path
+        #[arg(short, long)]
+        output: Option<PathBuf>,
     },
 
     /// Check yt-dlp, ffmpeg, and ffprobe installation status
@@ -366,8 +527,9 @@ fn run_doctor(cfg: &QlipConfig) {
         }
         None => {
             println!(
-                "  {} yt-dlp not found. Install: winget install yt-dlp.yt-dlp",
-                style("✗").red().bold()
+                "  {} yt-dlp not found. Install: {}",
+                style("✗").red().bold(),
+                install_hint_yt_dlp()
             );
         }
     }
@@ -378,8 +540,9 @@ fn run_doctor(cfg: &QlipConfig) {
         }
         None => {
             println!(
-                "  {} ffmpeg not found. Install: winget install Gyan.FFmpeg",
-                style("✗").red().bold()
+                "  {} ffmpeg not found. Install: {}",
+                style("✗").red().bold(),
+                install_hint_ffmpeg()
             );
         }
     }
@@ -643,10 +806,69 @@ fn main() -> Result<()> {
             print_settings(&cfg)?;
             Ok(())
         }
-        Some(Commands::Info { url, cookies, cookies_file }) => {
+        Some(Commands::Info {
+            url,
+            json,
+            cookies,
+            cookies_file,
+        }) => {
+            let Some(url) = url else {
+                let ws = Workspace::resolve(&cfg);
+                ws.ensure_dirs()?;
+                let payload = serde_json::json!({
+                    "workspace": {
+                        "root": ws.root.to_string_lossy(),
+                        "downloads": dir_stats(&ws.downloads),
+                        "transcripts": dir_stats(&ws.transcripts),
+                        "segments": dir_stats(&ws.segments),
+                        "output": dir_stats(&ws.output),
+                    },
+                    "settings": {
+                        "output_dir": cfg.output_dir.to_string_lossy(),
+                        "clips_dir": cfg.effective_clips_dir().to_string_lossy(),
+                        "default_quality": cfg.default_quality,
+                        "ai_provider": cfg.ai_provider.as_deref().unwrap_or("auto"),
+                        "stt_url": cfg.stt_url.as_deref().unwrap_or("not configured"),
+                    },
+                    "binaries": {
+                        "yt_dlp": find_binary("yt-dlp", cfg.yt_dlp_path.as_deref()).map(|p| p.to_string_lossy().to_string()),
+                        "ffmpeg": check_ffmpeg(&cfg).map(|p| p.to_string_lossy().to_string()),
+                        "ffprobe": check_ffprobe(&cfg).map(|p| p.to_string_lossy().to_string()),
+                    }
+                });
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&payload)?);
+                } else {
+                    println!("{}", style("Qlip Workspace Info").cyan().bold());
+                    println!("  Root        : {}", ws.root.display());
+                    for (label, p) in [
+                        ("Downloads  ", &ws.downloads),
+                        ("Transcripts", &ws.transcripts),
+                        ("Segments   ", &ws.segments),
+                        ("Output     ", &ws.output),
+                    ] {
+                        let st = dir_stats(p);
+                        println!("  {} : {} ({} files, {:.2} MB)", label, st.path, st.files, st.size_mb);
+                    }
+                }
+                return Ok(());
+            };
             let ck = cookies.or_else(|| cfg.default_cookies_browser.clone());
             let ckf = cookies_file.or_else(|| cfg.default_cookies_file.clone());
             let info = fetch_info(&url, ck.as_deref(), ckf.as_deref(), &cfg)?;
+            if json {
+                let payload = serde_json::json!({
+                    "title": info.title,
+                    "platform": info.platform.label(),
+                    "uploader": info.uploader,
+                    "duration_sec": info.duration_sec,
+                    "is_live": info.is_live,
+                    "live_status": info.live_status,
+                    "qualities": info.qualities,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+                return Ok(());
+            }
             println!("{}", style(&info.title).cyan().bold());
             println!("  Platform : {}", info.platform.label());
             println!("  Uploader : {}", info.uploader);
@@ -669,6 +891,317 @@ fn main() -> Result<()> {
                 println!("  Duration : {}", format_seconds(d));
             }
             println!("  Qualities: {}", info.qualities.join(", "));
+            Ok(())
+        }
+        Some(Commands::List { category, json }) => {
+            let ws = Workspace::resolve(&cfg);
+            ws.ensure_dirs()?;
+            let assets = ws.list_assets(&category);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&assets)?);
+                return Ok(());
+            }
+            if assets.is_empty() {
+                println!("No assets found in '{}' ({})", category, ws.root.display());
+            } else {
+                for a in assets {
+                    println!(
+                        "  [{}] {} ({:.2} MB) — {}",
+                        a.category,
+                        a.name,
+                        a.size_bytes as f64 / (1024.0 * 1024.0),
+                        a.path
+                    );
+                }
+            }
+            Ok(())
+        }
+        Some(Commands::Transcript {
+            source,
+            lang,
+            format,
+            captions,
+            range,
+            output,
+            cookies,
+            cookies_file,
+        }) => {
+            let fmt = TranscriptFormat::parse(&format)?;
+            let mode = CaptionsMode::parse(&captions)?;
+            let ws = Workspace::resolve(&cfg);
+            ws.ensure_dirs()?;
+
+            let (mut words, dur, base_name) = if source.starts_with("http://") || source.starts_with("https://") {
+                if mode == CaptionsMode::Off {
+                    anyhow::bail!("--captions off requires a local Whisper/STT endpoint (not yet configured).");
+                }
+                let ck = cookies.or_else(|| cfg.default_cookies_browser.clone());
+                let ckf = cookies_file.or_else(|| cfg.default_cookies_file.clone());
+                let res = fetch_youtube_captions(&source, &lang, ck.as_deref(), ckf.as_deref(), &cfg)?
+                    .ok_or_else(|| anyhow::anyhow!("No usable '{}' captions found for {}", lang, source))?;
+                println!(
+                    "{} Using YouTube captions ({:?}, track {}, {:?}): {} words",
+                    style("✓").green().bold(),
+                    res.kind,
+                    res.track,
+                    res.timing,
+                    res.words.len()
+                );
+                let d = res.duration.or_else(|| res.words.last().map(|w| w.end)).unwrap_or(0.0);
+                (res.words, d, res.name)
+            } else {
+                let raw = fs::read_to_string(&source)?;
+                let val: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))?;
+                let ws_arr = if val.is_array() {
+                    serde_json::from_value::<Vec<WordTimestamp>>(val)?
+                } else {
+                    serde_json::from_value::<Vec<WordTimestamp>>(
+                        val.get("words").cloned().unwrap_or(serde_json::Value::Array(vec![])),
+                    )?
+                };
+                let d = ws_arr.last().map(|w| w.end).unwrap_or(0.0);
+                let stem = PathBuf::from(&source)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "transcript".into());
+                (ws_arr, d, stem)
+            };
+
+            let mut out_dur = dur;
+            if let Some(ref r) = range {
+                let (s, e) = parse_clip_range(r)?;
+                let d = (e - s) as f64;
+                words = slice_words(&words, s as f64, d);
+                out_dur = d;
+            }
+
+            let rendered = render_transcript(&words, out_dur, fmt, &source);
+            let out_path = output.unwrap_or_else(|| {
+                ws.transcripts
+                    .join(format!("{}_transcript.{}", base_name, fmt.ext()))
+            });
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&out_path, rendered)?;
+            println!("{} Saved transcript: {}", style("✓").green().bold(), out_path.display());
+            Ok(())
+        }
+        Some(Commands::Cut {
+            video,
+            range,
+            timeline,
+            timeline_file,
+            skip,
+            reencode,
+            output,
+        }) => {
+            let ffmpeg = check_ffmpeg(&cfg)
+                .ok_or_else(|| anyhow::anyhow!("ffmpeg not found. Install: {}", install_hint_ffmpeg()))?;
+            let ffprobe = check_ffprobe(&cfg);
+            let ws = Workspace::resolve(&cfg);
+            ws.ensure_dirs()?;
+
+            let raw_segs = if let Some(ref tf) = timeline_file {
+                load_timeline_file(tf)?
+            } else if let Some(ref tl) = timeline {
+                parse_range_list(tl)?
+            } else if let Some(ref r) = range {
+                parse_range_list(r)?
+            } else {
+                vec![]
+            };
+            let skips: Vec<TimeWindow> = match skip {
+                Some(ref sk) => parse_range_list(sk)?
+                    .into_iter()
+                    .map(|s| TimeWindow { start: s.start, end: s.end })
+                    .collect(),
+                None => vec![],
+            };
+            let meta = ffprobe.as_deref().and_then(|fp| probe_video(fp, &video).ok());
+            let resolved = resolve_timeline(&raw_segs, &skips, 0.0, meta.as_ref().map(|m| m.duration))?;
+            let stem = video.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "clip".into());
+            let out_path = output.unwrap_or_else(|| {
+                ws.segments.join(format!("{}{}.mp4", stem, timeline_suffix(&resolved)))
+            });
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+
+            if resolved.len() == 1 && skips.is_empty() {
+                let s = &resolved[0];
+                cut_video(&ffmpeg, &video, &out_path, s.start, s.end - s.start, reencode)?;
+            } else {
+                let has_audio = meta.map(|m| m.has_audio).unwrap_or(true);
+                splice_timeline(&ffmpeg, &video, &out_path, &resolved, has_audio)?;
+            }
+            println!("{} Saved cut: {}", style("✓").green().bold(), out_path.display());
+            Ok(())
+        }
+        Some(Commands::Stitch {
+            video,
+            range,
+            timeline,
+            timeline_file,
+            skip,
+            subtitles,
+            output_subtitles,
+            output,
+        }) => {
+            let ffmpeg = check_ffmpeg(&cfg)
+                .ok_or_else(|| anyhow::anyhow!("ffmpeg not found. Install: {}", install_hint_ffmpeg()))?;
+            let ffprobe = check_ffprobe(&cfg);
+            let ws = Workspace::resolve(&cfg);
+            ws.ensure_dirs()?;
+
+            let raw_segs = if let Some(ref tf) = timeline_file {
+                load_timeline_file(tf)?
+            } else if let Some(ref tl) = timeline {
+                parse_range_list(tl)?
+            } else if let Some(ref r) = range {
+                parse_range_list(r)?
+            } else {
+                vec![]
+            };
+            let skips: Vec<TimeWindow> = match skip {
+                Some(ref sk) => parse_range_list(sk)?
+                    .into_iter()
+                    .map(|s| TimeWindow { start: s.start, end: s.end })
+                    .collect(),
+                None => vec![],
+            };
+            let meta = ffprobe.as_deref().and_then(|fp| probe_video(fp, &video).ok());
+            let resolved = resolve_timeline(&raw_segs, &skips, 0.0, meta.as_ref().map(|m| m.duration))?;
+            let stem = video.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "clip".into());
+            let suf = timeline_suffix(&resolved);
+            let out_path = output.unwrap_or_else(|| ws.segments.join(format!("{}_stitched{}.mp4", stem, suf)));
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let has_audio = meta.map(|m| m.has_audio).unwrap_or(true);
+            splice_timeline(&ffmpeg, &video, &out_path, &resolved, has_audio)?;
+            println!("{} Saved stitched video: {}", style("✓").green().bold(), out_path.display());
+
+            if let Some(ref sub_path) = subtitles {
+                let raw = fs::read_to_string(sub_path)?;
+                let val: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))?;
+                let src_words: Vec<WordTimestamp> = if val.is_array() {
+                    serde_json::from_value(val)?
+                } else {
+                    serde_json::from_value(
+                        val.get("words").cloned().unwrap_or(serde_json::Value::Array(vec![])),
+                    )?
+                };
+                let remapped = remap_timeline_word_timestamps(&src_words, &resolved);
+                let out_sub = output_subtitles.unwrap_or_else(|| {
+                    ws.transcripts.join(format!("{}_stitched{}.whisper.json", stem, suf))
+                });
+                if let Some(parent) = out_sub.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                let json = serde_json::to_string_pretty(&serde_json::json!({
+                    "timeline": resolved,
+                    "words": remapped,
+                }))?;
+                fs::write(&out_sub, json)?;
+                println!("{} Saved re-timed subtitles: {}", style("✓").green().bold(), out_sub.display());
+            }
+            Ok(())
+        }
+        Some(Commands::Crop {
+            video,
+            aspect,
+            mode,
+            output,
+        }) => {
+            let ffmpeg = check_ffmpeg(&cfg)
+                .ok_or_else(|| anyhow::anyhow!("ffmpeg not found. Install: {}", install_hint_ffmpeg()))?;
+            let ws = Workspace::resolve(&cfg);
+            ws.ensure_dirs()?;
+            let preset = AspectPreset::parse(&aspect);
+            let stem = video.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "video".into());
+            let out_path = output.unwrap_or_else(|| {
+                ws.segments.join(format!("{}_{}_{}.mp4", stem, preset.slug(), mode))
+            });
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            reframe_video(&ffmpeg, &video, &out_path, &preset, &mode)?;
+            println!("{} Saved reframed video: {}", style("✓").green().bold(), out_path.display());
+            Ok(())
+        }
+        Some(Commands::Subtitle {
+            video,
+            sub,
+            style: preset_name,
+            font_size,
+            primary_color,
+            highlight_color,
+            no_scale,
+            bgm,
+            bgm_volume,
+            no_ducking,
+            output,
+        }) => {
+            let ffmpeg = check_ffmpeg(&cfg)
+                .ok_or_else(|| anyhow::anyhow!("ffmpeg not found. Install: {}", install_hint_ffmpeg()))?;
+            let ffprobe = check_ffprobe(&cfg);
+            let ws = Workspace::resolve(&cfg);
+            ws.ensure_dirs()?;
+
+            let stem = video.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "video".into());
+            let is_ass = sub
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("ass"));
+
+            let ass_path = if is_ass {
+                sub.clone()
+            } else {
+                let raw = fs::read_to_string(&sub)?;
+                let val: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))?;
+                let words: Vec<WordTimestamp> = if val.is_array() {
+                    serde_json::from_value(val)?
+                } else {
+                    serde_json::from_value(
+                        val.get("words").cloned().unwrap_or(serde_json::Value::Array(vec![])),
+                    )?
+                };
+                let ass_text = generate_kinetic_ass(
+                    &words,
+                    &KineticAssOptions {
+                        style: preset_name,
+                        font_size,
+                        primary_color,
+                        highlight_color,
+                        no_scale,
+                        ..Default::default()
+                    },
+                );
+                let target_ass = ws.transcripts.join(format!("{}.ass", stem));
+                fs::write(&target_ass, ass_text)?;
+                target_ass
+            };
+
+            let out_path = output.unwrap_or_else(|| ws.output.join(format!("{}_subtitled.mp4", stem)));
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+
+            if let Some(ref bgm_path) = bgm {
+                let burned_tmp = ws.segments.join(format!("{}_burned_tmp.mp4", stem));
+                burn_subtitles(&ffmpeg, &video, &ass_path, &burned_tmp)?;
+                let has_audio = ffprobe
+                    .as_deref()
+                    .and_then(|fp| probe_video(fp, &burned_tmp).ok())
+                    .map(|m| m.has_audio)
+                    .unwrap_or(true);
+                mix_bgm(&ffmpeg, &burned_tmp, bgm_path, &out_path, bgm_volume, !no_ducking, has_audio)?;
+                let _ = fs::remove_file(&burned_tmp);
+            } else {
+                burn_subtitles(&ffmpeg, &video, &ass_path, &out_path)?;
+            }
+            println!("{} Saved subtitled video: {}", style("✓").green().bold(), out_path.display());
             Ok(())
         }
         Some(Commands::Doctor) => {

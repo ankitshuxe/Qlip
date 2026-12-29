@@ -9,6 +9,8 @@ pub struct QlipConfig {
     pub output_dir: PathBuf,
     #[serde(default)]
     pub clips_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub workspace_dir: Option<PathBuf>,
     pub default_quality: String,
     pub default_cookies_browser: Option<String>,
     #[serde(default)]
@@ -23,6 +25,12 @@ pub struct QlipConfig {
     pub ai_base_url: Option<String>,
     #[serde(default)]
     pub ai_model: Option<String>,
+    #[serde(default)]
+    pub stt_url: Option<String>,
+    #[serde(default)]
+    pub stt_api_key: Option<String>,
+    #[serde(default)]
+    pub stt_model: Option<String>,
     pub yt_dlp_path: Option<String>,
     pub ffmpeg_path: Option<String>,
 }
@@ -41,6 +49,7 @@ impl Default for QlipConfig {
         Self {
             output_dir: default_output_dir(),
             clips_dir: None,
+            workspace_dir: None,
             default_quality: "best".to_string(),
             default_cookies_browser: None,
             default_cookies_file: None,
@@ -49,67 +58,181 @@ impl Default for QlipConfig {
             ai_api_key: None,
             ai_base_url: None,
             ai_model: None,
+            stt_url: None,
+            stt_api_key: None,
+            stt_model: None,
             yt_dlp_path: None,
             ffmpeg_path: None,
         }
     }
 }
 
-/// Open a native Windows file picker for selecting a `cookies.txt` file.
+/// Open a native file picker for selecting a `cookies.txt` file (Windows, macOS, Linux).
 pub fn pick_cookies_file_dialog() -> Option<PathBuf> {
-    if !cfg!(windows) {
-        return None;
+    #[cfg(target_os = "windows")]
+    {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; \
+             $d = New-Object System.Windows.Forms.OpenFileDialog; \
+             $d.Title = 'Select cookies.txt file'; \
+             $d.Filter = 'Cookie files (*.txt)|*.txt|All files (*.*)|*.*'; \
+             if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName }";
+        let output = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", script])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        return if selected.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(selected))
+        };
     }
-    let script = "Add-Type -AssemblyName System.Windows.Forms; \
-         $d = New-Object System.Windows.Forms.OpenFileDialog; \
-         $d.Title = 'Select cookies.txt file'; \
-         $d.Filter = 'Cookie files (*.txt)|*.txt|All files (*.*)|*.*'; \
-         if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName }";
-    let output = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-STA", "-Command", script])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+
+    #[cfg(target_os = "macos")]
+    {
+        let script = "POSIX path of (choose file with prompt \"Select cookies.txt file\")";
+        let output = std::process::Command::new("osascript")
+            .args(["-e", script])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        return if selected.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(selected))
+        };
     }
-    let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if selected.is_empty() {
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Ok(output) = std::process::Command::new("zenity")
+            .args(["--file-selection", "--title=Select cookies.txt file"])
+            .output()
+        {
+            if output.status.success() {
+                let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !selected.is_empty() {
+                    return Some(PathBuf::from(selected));
+                }
+            }
+            return None;
+        }
+        if let Ok(output) = std::process::Command::new("kdialog")
+            .args(["--getopenfilename", ".", "*.txt|Cookie files"])
+            .output()
+        {
+            if output.status.success() {
+                let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !selected.is_empty() {
+                    return Some(PathBuf::from(selected));
+                }
+            }
+        }
         None
-    } else {
-        Some(PathBuf::from(selected))
     }
 }
 
-/// Open a native Windows folder picker dialog (returns `None` if cancelled or unavailable).
+/// Open a native folder picker dialog (Windows, macOS, Linux). Returns `None` if cancelled or headless.
 pub fn pick_folder_dialog(description: &str, initial_dir: Option<&std::path::Path>) -> Option<PathBuf> {
-    if !cfg!(windows) {
-        return None;
+    #[cfg(target_os = "windows")]
+    {
+        let desc_escaped = description.replace('\'', "''");
+        let init_line = match initial_dir {
+            Some(p) if p.exists() => format!(
+                "$d.SelectedPath = '{}';",
+                p.display().to_string().replace('\'', "''")
+            ),
+            _ => String::new(),
+        };
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; \
+             $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+             $d.Description = '{desc_escaped}'; \
+             $d.ShowNewFolderButton = $true; \
+             {init_line} \
+             if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.SelectedPath }}"
+        );
+        let output = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", &script])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        return if selected.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(selected))
+        };
     }
-    let desc_escaped = description.replace('\'', "''");
-    let init_line = match initial_dir {
-        Some(p) if p.exists() => format!("$d.SelectedPath = '{}';", p.display().to_string().replace('\'', "''")),
-        _ => String::new(),
-    };
-    let script = format!(
-        "Add-Type -AssemblyName System.Windows.Forms; \
-         $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
-         $d.Description = '{desc_escaped}'; \
-         $d.ShowNewFolderButton = $true; \
-         {init_line} \
-         if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.SelectedPath }}"
-    );
-    let output = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-STA", "-Command", &script])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+
+    #[cfg(target_os = "macos")]
+    {
+        let desc_escaped = description.replace('"', "\\\"");
+        let default_loc = match initial_dir {
+            Some(p) if p.exists() => {
+                format!(" default location POSIX file \"{}\"", p.display().to_string().replace('"', "\\\""))
+            }
+            _ => String::new(),
+        };
+        let script = format!("POSIX path of (choose folder with prompt \"{desc_escaped}\"{default_loc})");
+        let output = std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        return if selected.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(selected))
+        };
     }
-    let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if selected.is_empty() {
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let mut zargs = vec![
+            "--file-selection".to_string(),
+            "--directory".to_string(),
+            format!("--title={description}"),
+        ];
+        if let Some(p) = initial_dir.filter(|p| p.exists()) {
+            zargs.push(format!("--filename={}/", p.display()));
+        }
+        if let Ok(output) = std::process::Command::new("zenity").args(&zargs).output() {
+            if output.status.success() {
+                let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !selected.is_empty() {
+                    return Some(PathBuf::from(selected));
+                }
+            }
+            return None;
+        }
+        let init = initial_dir
+            .filter(|p| p.exists())
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| ".".to_string());
+        if let Ok(output) = std::process::Command::new("kdialog")
+            .args(["--getexistingdirectory", &init, "--title", description])
+            .output()
+        {
+            if output.status.success() {
+                let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !selected.is_empty() {
+                    return Some(PathBuf::from(selected));
+                }
+            }
+        }
         None
-    } else {
-        Some(PathBuf::from(selected))
     }
 }
 

@@ -634,9 +634,12 @@ fn sanitize_stem(title: &str) -> String {
 }
 
 pub fn run_compile(opts: &CompileOptions, cfg: &QlipConfig) -> Result<()> {
-    let ffmpeg = check_ffmpeg(cfg).context(
-        "`ffmpeg` is required to stitch compilation segments together. Install via `winget install Gyan.FFmpeg`.",
-    )?;
+    let ffmpeg = check_ffmpeg(cfg).with_context(|| {
+        format!(
+            "`ffmpeg` is required to stitch compilation segments together. Install via `{}`.",
+            crate::runner::install_hint_ffmpeg()
+        )
+    })?;
 
     fs::create_dir_all(&opts.output_dir)?;
 

@@ -403,14 +403,26 @@ fn extract_cookies_browser(lower: &str) -> Option<String> {
     None
 }
 
-/// Detect a Windows directory path like `D:\youtube` or `C:\Users\name\Videos` in the prompt.
+/// Detect a Windows (`D:\youtube`) or Unix (`/Users/name/Videos`, `~/Clips`, `./out`) directory path.
 fn extract_output_dir(text: &str) -> Option<PathBuf> {
     for tok in text.split_whitespace() {
         let clean = tok.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | '.'));
+        if clean.starts_with("http://") || clean.starts_with("https://") {
+            continue;
+        }
+        // Windows drive path: C:\... or D:/...
         if clean.len() >= 3
             && clean.chars().next().map(|c| c.is_ascii_alphabetic()).unwrap_or(false)
             && clean.as_bytes().get(1) == Some(&b':')
             && (clean.as_bytes().get(2) == Some(&b'\\') || clean.as_bytes().get(2) == Some(&b'/'))
+        {
+            return Some(PathBuf::from(clean));
+        }
+        // Unix absolute/home/relative path: /..., ~/..., ./...
+        if clean.len() >= 2
+            && (clean.starts_with("~/")
+                || clean.starts_with("./")
+                || (clean.starts_with('/') && !clean.starts_with("//") && clean.contains('/')))
         {
             return Some(PathBuf::from(clean));
         }

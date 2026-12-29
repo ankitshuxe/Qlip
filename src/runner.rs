@@ -108,13 +108,62 @@ pub fn find_binary(name: &str, override_path: Option<&str>) -> Option<PathBuf> {
         }
     }
 
+    #[cfg(unix)]
+    {
+        let mut extra_dirs = vec![
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+        ];
+        if let Some(home) = env::var_os("HOME") {
+            extra_dirs.push(PathBuf::from(home).join(".local").join("bin"));
+        }
+        for dir in extra_dirs {
+            let candidate = dir.join(&exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
     None
 }
 
+/// Cross-platform curl binary name (ships built-in on Windows 10/11, macOS, and Linux).
+pub fn curl_bin() -> &'static str {
+    if cfg!(windows) {
+        "curl.exe"
+    } else {
+        "curl"
+    }
+}
+
+pub fn install_hint_yt_dlp() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "brew install yt-dlp"
+    } else if cfg!(target_os = "windows") {
+        "winget install yt-dlp.yt-dlp"
+    } else {
+        "pipx install yt-dlp  (or pip install -U yt-dlp)"
+    }
+}
+
+pub fn install_hint_ffmpeg() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "brew install ffmpeg"
+    } else if cfg!(target_os = "windows") {
+        "winget install Gyan.FFmpeg"
+    } else {
+        "sudo apt install ffmpeg  (or dnf/pacman equivalent)"
+    }
+}
+
 pub fn require_yt_dlp(cfg: &QlipConfig) -> Result<PathBuf> {
-    find_binary("yt-dlp", cfg.yt_dlp_path.as_deref()).context(
-        "Could not find `yt-dlp.exe`. Install it via `winget install yt-dlp.yt-dlp` or `pip install yt-dlp`, or set `yt_dlp_path` in `qlip config`.",
-    )
+    find_binary("yt-dlp", cfg.yt_dlp_path.as_deref()).with_context(|| {
+        format!(
+            "Could not find `yt-dlp`. Install it via `{}`, or set `yt_dlp_path` in `qlip settings`.",
+            install_hint_yt_dlp()
+        )
+    })
 }
 
 pub fn check_ffmpeg(cfg: &QlipConfig) -> Option<PathBuf> {
@@ -169,7 +218,7 @@ fn platform_error_hint(
     cookies_file: Option<&Path>,
     err: &str,
 ) -> &'static str {
-    if is_dpapi_cookie_error(err) {
+    if cfg!(windows) && is_dpapi_cookie_error(err) {
         "\n\n╭─ Chrome/Edge Cookie Lock (Windows DPAPI) ──────────────────╮\n\
          │ Windows blocks external apps from reading Chrome/Edge      │\n\
          │ cookies directly. Two easy fixes that work 100%:           │\n\
@@ -182,7 +231,7 @@ fn platform_error_hint(
     } else if is_youtube_bot_check(err) && cookies_browser.is_none() && cookies_file.is_none() {
         "\n\n╭─ YouTube Verification Needed ──────────────────────────────╮\n\
          │ YouTube asked to verify your session. Try one of these:    │\n\
-         │   1. `--cookies-file cookies.txt` (best for Chrome/Edge)   │\n\
+         │   1. `--cookies-file cookies.txt` (works on all OSes)      │\n\
          │   2. `--cookies firefox` (if signed in on Firefox)         │\n\
          │   Or save it permanently in `qlip settings`.               │\n\
          ╰────────────────────────────────────────────────────────────╯"
@@ -414,6 +463,17 @@ fn kill_process_tree(child: &mut Child) {
             .stderr(Stdio::null())
             .status();
     }
+    #[cfg(unix)]
+    {
+        let pid = child.id() as libc::pid_t;
+        unsafe {
+            libc::killpg(pid, libc::SIGTERM);
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        unsafe {
+            libc::killpg(pid, libc::SIGKILL);
+        }
+    }
     let _ = child.kill();
 }
 
@@ -626,7 +686,7 @@ fn try_fast_youtube_thumb(
                 s.spawn(move || {
                     let probe_path = out_dir.join(format!("{}.__qlip_tmp_{}.jpg", base_ref, idx));
                     let thumb_url = format!("https://i.ytimg.com/vi/{}/{}", id_ref, variant);
-                    let ok = Command::new("curl.exe")
+                    let ok = Command::new(curl_bin())
                         .args([
                             "-fsSL",
                             "--max-time",
@@ -756,10 +816,14 @@ pub fn run_download(opts: &DownloadOptions, cfg: &QlipConfig) -> Result<()> {
         );
     }
 
-    let mut child: Child = Command::new(&yt_dlp)
-        .args(&args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+    let mut cmd = Command::new(&yt_dlp);
+    cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child: Child = cmd
         .spawn()
         .with_context(|| format!("Failed to start {}", yt_dlp.display()))?;
 

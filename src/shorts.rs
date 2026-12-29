@@ -252,7 +252,7 @@ pub(crate) fn call_openai_compatible(endpoint: &AiEndpoint, prompt_text: &str) -
     let tmp_res = env::temp_dir().join(format!("qlip_ai_res_{}.json", std::process::id()));
     fs::write(&tmp_req, payload.to_string())?;
 
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::runner::curl_bin());
     cmd.args([
         "-sS",
         "--max-time",
@@ -273,7 +273,7 @@ pub(crate) fn call_openai_compatible(endpoint: &AiEndpoint, prompt_text: &str) -
         &tmp_res.to_string_lossy(),
     ]);
 
-    let status = cmd.status().context("Failed to execute curl.exe for AI request")?;
+    let status = cmd.status().context("Failed to execute curl for AI request")?;
     let _ = fs::remove_file(&tmp_req);
 
     if !status.success() {
@@ -392,7 +392,12 @@ pub fn find_streamclips_script() -> Option<PathBuf> {
 }
 
 fn find_python() -> Option<&'static str> {
-    for bin in ["python", "py", "python3"] {
+    let candidates = if cfg!(windows) {
+        ["python", "py", "python3"]
+    } else {
+        ["python3", "python", "py"]
+    };
+    for bin in candidates {
         if Command::new(bin)
             .arg("--version")
             .stdout(Stdio::null())
