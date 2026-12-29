@@ -73,6 +73,7 @@ Package ZIP: `powershell -NoProfile -ExecutionPolicy Bypass -File installer\buil
 | `qlip get <URL>` | `dl` | Download video, MP3 (`-q mp3`), or live stream (`--duration 5m`) |
 | `qlip clip <URL> -r START-END` | — | Clip a range into your **Clips folder** (`--fast-cut` optional) |
 | `qlip shorts <URL>` | `auto` | Auto-generate vertical 9:16 Shorts (`--clips 20 --topic ...`) |
+| `qlip compile <URL>` | — | Compile a 2-3h+ stream into one 30-50m video (`3-5` long chapters + timestamps) |
 | `qlip thumb <URL>` | — | Download highest-quality **PNG** thumbnail |
 | `qlip settings` | `config` | Visual folder picker, defaults, `cookies.txt`, `doctor`, `update` |
 | `qlip info` / `doctor` / `update` | — | Inspect media, check setup, or upgrade `yt-dlp` |

@@ -1,3 +1,4 @@
+mod compile;
 mod config;
 mod interactive;
 mod nl;
@@ -8,6 +9,7 @@ mod time_util;
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use compile::{run_compile, CompileOptions};
 use config::{load_config, pick_folder_dialog, save_config, QlipConfig};
 use console::style;
 use interactive::{print_settings, run_interactive, run_settings_menu};
@@ -145,6 +147,33 @@ enum Commands {
         /// Use hardware video encoding when available
         #[arg(long)]
         fast: bool,
+    },
+
+    /// Compile a long 2-3+ hour stream into one 30-50 minute highlight video (3-5 long chapters)
+    Compile {
+        /// Stream or VOD URL (YouTube, Twitch, Kick)
+        url: String,
+        /// Target total length in minutes (default: 40)
+        #[arg(short, long, default_value_t = 40)]
+        minutes: u32,
+        /// Number of long chapters/segments (default: 4)
+        #[arg(short, long, default_value_t = 4)]
+        segments: u32,
+        /// Quality: best, 2160p, 1440p, 1080p, 720p, 480p, 360p
+        #[arg(short, long)]
+        quality: Option<String>,
+        /// Output directory (defaults to your Downloads folder)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Custom output filename (without extension)
+        #[arg(short = 'n', long)]
+        name: Option<String>,
+        /// Browser cookies (e.g. firefox)
+        #[arg(long)]
+        cookies: Option<String>,
+        /// Path to a Netscape cookies.txt file
+        #[arg(long)]
+        cookies_file: Option<PathBuf>,
     },
 
     /// Easy settings menu (pick save folders, quality, cookies, check setup, updates)
@@ -468,6 +497,28 @@ fn main() -> Result<()> {
                 fast,
             };
             run_shorts_clipper(&opts, &cfg)
+        }
+        Some(Commands::Compile {
+            url,
+            minutes,
+            segments,
+            quality,
+            output,
+            name,
+            cookies,
+            cookies_file,
+        }) => {
+            let opts = CompileOptions {
+                url,
+                target_minutes: minutes.clamp(5, 180),
+                segments: segments.clamp(1, 8),
+                quality: quality.unwrap_or_else(|| cfg.default_quality.clone()),
+                output_dir: output.unwrap_or_else(|| cfg.output_dir.clone()),
+                filename: name,
+                cookies_browser: cookies.or_else(|| cfg.default_cookies_browser.clone()),
+                cookies_file: cookies_file.or_else(|| cfg.default_cookies_file.clone()),
+            };
+            run_compile(&opts, &cfg)
         }
         Some(Commands::Settings {
             show,

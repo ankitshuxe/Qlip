@@ -1,3 +1,4 @@
+use crate::compile::{run_compile, CompileOptions};
 use crate::config::{
     config_file_path, pick_cookies_file_dialog, pick_folder_dialog, save_config, QlipConfig,
 };
@@ -507,6 +508,10 @@ fn print_prompt_guide() {
     println!("     {}", style("give me 20 funny shorts from this stream https://...").green());
     println!("     {}", style("make 10 viral coding shorts from https://...").green());
     println!();
+    println!("  {} Compile a long stream (30-50 min, 3-5 chapters):", style("🎞 ").bold());
+    println!("     {}", style("compile this stream https://...").green());
+    println!("     {}", style("give me a compilation video of https://... for 35 min with 5 parts").green());
+    println!();
     println!("  {} Record a live stream:", style("🔴").bold());
     println!("     {}", style("record this live https://... for 5 minutes").green());
     println!();
@@ -677,6 +682,26 @@ fn execute_intent(
                 fast: false,
             };
             run_shorts_clipper(&opts, cfg)
+        }
+        Intent::Compile {
+            url,
+            target_minutes,
+            segments,
+            quality,
+            cookies_browser,
+            output_dir,
+        } => {
+            let opts = CompileOptions {
+                url,
+                target_minutes,
+                segments,
+                quality: quality.unwrap_or_else(|| cfg.default_quality.clone()),
+                output_dir: output_dir.unwrap_or_else(|| cfg.output_dir.clone()),
+                filename: None,
+                cookies_browser: cookies_browser.or_else(|| cfg.default_cookies_browser.clone()),
+                cookies_file: cfg.default_cookies_file.clone(),
+            };
+            run_compile(&opts, cfg)
         }
         Intent::Clip {
             url,

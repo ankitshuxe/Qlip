@@ -39,6 +39,14 @@ pub enum Intent {
         section: Option<String>,
         cookies_browser: Option<String>,
     },
+    Compile {
+        url: String,
+        target_minutes: u32,
+        segments: u32,
+        quality: Option<String>,
+        cookies_browser: Option<String>,
+        output_dir: Option<PathBuf>,
+    },
     Info {
         url: String,
         cookies_browser: Option<String>,
@@ -128,6 +136,25 @@ impl Intent {
                 }
                 if let Some(sec) = section {
                     parts.push(format!("section: {}", sec));
+                }
+                parts.join(" | ")
+            }
+            Intent::Compile {
+                target_minutes,
+                segments,
+                quality,
+                output_dir,
+                ..
+            } => {
+                let mut parts = vec![
+                    format!("Stream Compilation (~{} min)", target_minutes),
+                    format!("{} chapters", segments),
+                ];
+                if let Some(q) = quality {
+                    parts.push(q.clone());
+                }
+                if let Some(dir) = output_dir {
+                    parts.push(format!("-> {}", dir.display()));
                 }
                 parts.join(" | ")
             }
@@ -474,6 +501,59 @@ pub fn parse_prompt(raw: &str) -> Option<Intent> {
         &["video", "mp4", "mp3", "audio", "stream", "live", "vod", "song", "music"],
     );
 
+    // 0. Stream Compilation intent (e.g. "compile this stream", "give me a compilation video of ...")
+    let is_compile = has_any(
+        &lower,
+        &[
+            "compil",
+            "compile",
+            "recap",
+            "digest",
+            "single video",
+            "one video",
+            "best parts",
+            "highlight video",
+            "summary video",
+            "summarize",
+            "condense",
+        ],
+    );
+    if is_compile {
+        let target_minutes = duration
+            .map(|d| (d.as_secs() / 60).clamp(5, 180) as u32)
+            .unwrap_or(40);
+        let words: Vec<String> = lower
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| matches!(c, ',' | '.' | ';' | '!' | '?')))
+            .map(|w| w.to_string())
+            .collect();
+        let mut segments: u32 = 4;
+        for i in 0..words.len() {
+            if let Ok(n) = words[i].parse::<u32>() {
+                if (1..=8).contains(&n) {
+                    let end = (i + 2).min(words.len());
+                    if words[i + 1..end].iter().any(|w| {
+                        matches!(
+                            w.as_str(),
+                            "part" | "parts" | "segment" | "segments" | "chapter" | "chapters" | "section" | "sections" | "cut" | "cuts"
+                        )
+                    }) {
+                        segments = n;
+                        break;
+                    }
+                }
+            }
+        }
+        return Some(Intent::Compile {
+            url,
+            target_minutes,
+            segments,
+            quality,
+            cookies_browser,
+            output_dir,
+        });
+    }
+
     // 1. Auto-Shorts intent (e.g. "give me 20 funny shorts from this stream", "make vertical tiktoks")
     let is_shorts = has_any(&lower, &["short", "tiktok", "vertical", "auto clip", "auto-clip", "autoclip", "best moments", "top moments"])
         || (clip_count.is_some() && !wants_thumb_word);
@@ -631,6 +711,18 @@ mod tests {
         match d {
             Intent::Download { duration, .. } => assert_eq!(duration, Some(Duration::from_secs(300))),
             _ => panic!("expected Download with duration"),
+        }
+    }
+
+    #[test]
+    fn test_compile_natural() {
+        for phrase in [
+            "compile this stream https://www.twitch.tv/videos/123",
+            "I want a compilation video for this stream https://www.twitch.tv/videos/123",
+            "give me a compilation video of https://www.youtube.com/watch?v=jNQXAC9IVRw for 35 minutes with 5 parts",
+        ] {
+            let intent = parse_prompt(phrase).expect(phrase);
+            assert!(matches!(intent, Intent::Compile { .. }), "failed: {phrase}");
         }
     }
 

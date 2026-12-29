@@ -21,15 +21,15 @@ pub struct ShortsOptions {
 }
 
 #[derive(Debug, Clone)]
-struct AiEndpoint {
-    name: &'static str,
-    url: String,
-    model: String,
-    api_key: Option<String>,
+pub(crate) struct AiEndpoint {
+    pub(crate) name: &'static str,
+    pub(crate) url: String,
+    pub(crate) model: String,
+    pub(crate) api_key: Option<String>,
 }
 
 /// Resolve the AI provider chain: user's saved key/provider -> env vars -> free no-key fallback.
-fn resolve_ai_chain(cfg: &QlipConfig) -> Vec<AiEndpoint> {
+pub(crate) fn resolve_ai_chain(cfg: &QlipConfig) -> Vec<AiEndpoint> {
     let mut chain = Vec::new();
     let pref = cfg
         .ai_provider
@@ -231,7 +231,7 @@ pub fn parse_prompt_pairs(output: &str) -> Vec<(PathBuf, PathBuf)> {
     pairs
 }
 
-fn call_openai_compatible(endpoint: &AiEndpoint, prompt_text: &str) -> Result<String> {
+pub(crate) fn call_openai_compatible(endpoint: &AiEndpoint, prompt_text: &str) -> Result<String> {
     let payload = json!({
         "model": endpoint.model,
         "messages": [
