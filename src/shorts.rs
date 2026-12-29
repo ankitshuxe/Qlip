@@ -156,7 +156,9 @@ fn resolve_ai_chain(cfg: &QlipConfig) -> Vec<AiEndpoint> {
     chain
 }
 
-/// Extract a clean JSON array `[...]` from an LLM response (strips markdown fences if present).
+/// Extract a clean JSON array `[...]` from an LLM response.
+/// Handles markdown fences, single arrays, multiple line-separated `[...]` arrays
+/// (common with free models like Pollinations/Nemotron), and bare `{...}` objects.
 pub fn extract_json_array(raw: &str) -> Option<String> {
     let trimmed = raw
         .trim()
@@ -170,6 +172,28 @@ pub fn extract_json_array(raw: &str) -> Option<String> {
         if v.is_array() {
             return Some(trimmed.to_string());
         }
+        if v.is_object() {
+            return serde_json::to_string(&Value::Array(vec![v])).ok();
+        }
+    }
+
+    // Try merging multiple line-separated JSON arrays or objects.
+    let mut merged: Vec<Value> = Vec::new();
+    for line in trimmed.lines() {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with("```") {
+            continue;
+        }
+        if let Ok(v) = serde_json::from_str::<Value>(l) {
+            match v {
+                Value::Array(items) => merged.extend(items),
+                Value::Object(_) => merged.push(v),
+                _ => {}
+            }
+        }
+    }
+    if !merged.is_empty() || trimmed.contains("[]") {
+        return serde_json::to_string(&Value::Array(merged)).ok();
     }
 
     let start = trimmed.find('[')?;
@@ -579,6 +603,14 @@ mod tests {
         let raw = "```json\n[{\"start\": 1.0, \"end\": 20.0, \"score\": 80}]\n```";
         let got = extract_json_array(raw).unwrap();
         assert!(got.starts_with('[') && got.ends_with(']'));
+    }
+
+    #[test]
+    fn test_extract_json_array_multi_line_arrays() {
+        let raw = "[{\"start\": 1.0, \"end\": 20.0}]\n[{\"start\": 30.0, \"end\": 50.0}]\n[]";
+        let got = extract_json_array(raw).unwrap();
+        let parsed: Value = serde_json::from_str(&got).unwrap();
+        assert_eq!(parsed.as_array().unwrap().len(), 2);
     }
 
     #[test]
