@@ -30,6 +30,7 @@ download this https://...
 give me mp3 audio of https://...
 clip this stream https://... from 55:30 to 55:40
 give me 20 funny shorts from this stream https://...
+compile this stream https://... for 40 min with 4 parts
 record this live https://... for 5 minutes
 give me thumbnail of https://...
 ```
@@ -58,7 +59,9 @@ Package ZIP: `powershell -NoProfile -ExecutionPolicy Bypass -File installer\buil
 ## What It Does
 
 - **Plain-English prompt box** — Local parser (`<1 ms`, no API) understands everyday phrasing.
-- **Auto-Shorts (`qlip shorts`)** — Turns full streams into 9:16 vertical Shorts with facecam on top, bold title banner, gameplay/screen below, and word-by-word captions.
+- **Auto-Shorts (`qlip shorts`)** — Turns full streams into 9:16 vertical Shorts with facecam on top, tight Helvetica title banner, gameplay/screen below, and word-by-word captions.
+- **Built-in free AI + custom API key** — Auto-picks moments using free **`Pollinations.ai`** (no key needed) or your own **Groq / Gemini / OpenRouter / Custom** key in `qlip settings`.
+- **Stream Compilation (`qlip compile`)** — Condenses 2–3h+ streams into one 30–50 min highlight MP4 (3–5 long chapters) with YouTube-ready chapter timestamps.
 - **PNG thumbnails by default** — Parallel direct YouTube fetch (~10× faster).
 - **Separate Downloads & Clips folders** — Pick any folder visually in `qlip settings`.
 - **Clean live recordings** — Remuxes Twitch, YouTube Live & Kick streams into playable MP4s.
