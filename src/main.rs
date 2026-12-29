@@ -147,6 +147,9 @@ enum Commands {
         /// Use hardware video encoding when available
         #[arg(long)]
         fast: bool,
+        /// Caption language script ("en" = Latin/Roman script for English & Hindi/Hinglish)
+        #[arg(short, long, default_value = "en")]
+        language: String,
     },
 
     /// Compile a long stream into a highlight video (auto-scales: 3h->35m, 6h->55m, 8-10h->90m)
@@ -485,6 +488,7 @@ fn main() -> Result<()> {
             section,
             cookies,
             fast,
+            language,
         }) => {
             let opts = ShortsOptions {
                 url,
@@ -495,6 +499,7 @@ fn main() -> Result<()> {
                 section,
                 cookies_browser: cookies,
                 fast,
+                language,
             };
             run_shorts_clipper(&opts, &cfg)
         }

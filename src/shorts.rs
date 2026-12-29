@@ -18,6 +18,7 @@ pub struct ShortsOptions {
     pub section: Option<String>,
     pub cookies_browser: Option<String>,
     pub fast: bool,
+    pub language: String,
 }
 
 #[derive(Debug, Clone)]
@@ -438,6 +439,10 @@ pub fn build_shorts_args(script: &Path, opts: &ShortsOptions) -> Vec<String> {
     if opts.fast {
         args.push("--fast".into());
     }
+    if !opts.language.trim().is_empty() {
+        args.push("--language".into());
+        args.push(opts.language.clone());
+    }
     args
 }
 
@@ -588,6 +593,7 @@ mod tests {
             section: Some("0:30:00-1:30:00".into()),
             cookies_browser: Some("firefox".into()),
             fast: true,
+            language: "en".into(),
         };
         let args = build_shorts_args(&script, &opts);
         assert!(args.contains(&"--clips".to_string()));
@@ -596,6 +602,8 @@ mod tests {
         assert!(args.contains(&"stack".to_string()));
         assert!(args.contains(&"--focus".to_string()));
         assert!(args.contains(&"--fast".to_string()));
+        assert!(args.contains(&"--language".to_string()));
+        assert!(args.contains(&"en".to_string()));
     }
 
     #[test]

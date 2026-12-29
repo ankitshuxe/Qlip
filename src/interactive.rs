@@ -680,6 +680,7 @@ fn execute_intent(
                 section,
                 cookies_browser,
                 fast: false,
+                language: "en".to_string(),
             };
             run_shorts_clipper(&opts, cfg)
         }
@@ -896,6 +897,7 @@ fn run_visual_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> Resu
                 },
                 cookies_browser: cfg.default_cookies_browser.clone(),
                 fast: false,
+                language: "en".to_string(),
             };
             return run_shorts_clipper(&opts, cfg);
         }
