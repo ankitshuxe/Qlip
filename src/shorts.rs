@@ -62,7 +62,9 @@ pub(crate) fn resolve_ai_chain(cfg: &QlipConfig) -> Vec<AiEndpoint> {
                 chain.push(AiEndpoint {
                     name: "Groq",
                     url: "https://api.groq.com/openai/v1/chat/completions".into(),
-                    model: custom_model.unwrap_or("llama-3.3-70b-versatile").to_string(),
+                    model: custom_model
+                        .unwrap_or("llama-3.3-70b-versatile")
+                        .to_string(),
                     api_key: Some(k),
                 });
             }
@@ -74,7 +76,8 @@ pub(crate) fn resolve_ai_chain(cfg: &QlipConfig) -> Vec<AiEndpoint> {
             if let Some(k) = key {
                 chain.push(AiEndpoint {
                     name: "Google Gemini",
-                    url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions".into(),
+                    url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+                        .into(),
                     model: custom_model.unwrap_or("gemini-2.0-flash").to_string(),
                     api_key: Some(k),
                 });
@@ -101,7 +104,9 @@ pub(crate) fn resolve_ai_chain(cfg: &QlipConfig) -> Vec<AiEndpoint> {
                 let url = custom_url
                     .unwrap_or("https://api.groq.com/openai/v1/chat/completions")
                     .to_string();
-                let model = custom_model.unwrap_or("llama-3.3-70b-versatile").to_string();
+                let model = custom_model
+                    .unwrap_or("llama-3.3-70b-versatile")
+                    .to_string();
                 chain.push(AiEndpoint {
                     name: "Saved API Key",
                     url,
@@ -273,7 +278,9 @@ pub(crate) fn call_openai_compatible(endpoint: &AiEndpoint, prompt_text: &str) -
         &tmp_res.to_string_lossy(),
     ]);
 
-    let status = cmd.status().context("Failed to execute curl for AI request")?;
+    let status = cmd
+        .status()
+        .context("Failed to execute curl for AI request")?;
     let _ = fs::remove_file(&tmp_req);
 
     if !status.success() {
@@ -287,10 +294,7 @@ pub(crate) fn call_openai_compatible(endpoint: &AiEndpoint, prompt_text: &str) -
     let parsed: Value = serde_json::from_str(&body)
         .with_context(|| format!("Invalid JSON from {}", endpoint.name))?;
 
-    if let Some(err_msg) = parsed
-        .pointer("/error/message")
-        .and_then(|v| v.as_str())
-    {
+    if let Some(err_msg) = parsed.pointer("/error/message").and_then(|v| v.as_str()) {
         bail!("{} API error: {}", endpoint.name, err_msg);
     }
 
@@ -397,19 +401,15 @@ fn find_python() -> Option<&'static str> {
     } else {
         ["python3", "python", "py"]
     };
-    for bin in candidates {
-        if Command::new(bin)
+    candidates.into_iter().find(|&bin| {
+        Command::new(bin)
             .arg("--version")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
             .map(|s| s.success())
             .unwrap_or(false)
-        {
-            return Some(bin);
-        }
-    }
-    None
+    })
 }
 
 pub fn build_shorts_args(script: &Path, opts: &ShortsOptions) -> Vec<String> {
@@ -628,10 +628,17 @@ mod tests {
 
     #[test]
     fn test_parse_prompt_pairs() {
-        let txt = "  C:\\cache\\part_000000.prompt.txt\n    -> C:\\cache\\part_000000.answer.json\n";
+        let txt =
+            "  C:\\cache\\part_000000.prompt.txt\n    -> C:\\cache\\part_000000.answer.json\n";
         let pairs = parse_prompt_pairs(txt);
         assert_eq!(pairs.len(), 1);
-        assert!(pairs[0].0.to_string_lossy().ends_with("part_000000.prompt.txt"));
-        assert!(pairs[0].1.to_string_lossy().ends_with("part_000000.answer.json"));
+        assert!(pairs[0]
+            .0
+            .to_string_lossy()
+            .ends_with("part_000000.prompt.txt"));
+        assert!(pairs[0]
+            .1
+            .to_string_lossy()
+            .ends_with("part_000000.answer.json"));
     }
 }

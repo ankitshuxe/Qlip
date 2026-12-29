@@ -173,7 +173,11 @@ pub fn check_ffmpeg(cfg: &QlipConfig) -> Option<PathBuf> {
 pub fn check_ffprobe(cfg: &QlipConfig) -> Option<PathBuf> {
     if let Some(ff) = check_ffmpeg(cfg) {
         if let Some(parent) = ff.parent() {
-            let name = if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" };
+            let name = if cfg!(windows) {
+                "ffprobe.exe"
+            } else {
+                "ffprobe"
+            };
             let candidate = parent.join(name);
             if candidate.is_file() {
                 return Some(candidate);
@@ -235,7 +239,8 @@ fn platform_error_hint(
          │   2. `--cookies firefox` (if signed in on Firefox)         │\n\
          │   Or save it permanently in `qlip settings`.               │\n\
          ╰────────────────────────────────────────────────────────────╯"
-    } else if platform == Platform::Instagram && cookies_browser.is_none() && cookies_file.is_none() {
+    } else if platform == Platform::Instagram && cookies_browser.is_none() && cookies_file.is_none()
+    {
         "\n\n╭─ Instagram Login Needed ───────────────────────────────────╮\n\
          │ Try `--cookies-file cookies.txt` or `--cookies firefox`.   │\n\
          ╰────────────────────────────────────────────────────────────╯"
@@ -298,8 +303,8 @@ pub fn fetch_info(
     }
     qualities.push("mp3".to_string());
 
-    let is_live = raw.is_live.unwrap_or(false)
-        || matches!(raw.live_status.as_deref(), Some("is_live"));
+    let is_live =
+        raw.is_live.unwrap_or(false) || matches!(raw.live_status.as_deref(), Some("is_live"));
 
     Ok(MediaInfo {
         title: raw.title.unwrap_or_else(|| "Unknown Title".to_string()),
@@ -521,7 +526,12 @@ fn print_saved_files(files: &[PathBuf]) {
         let size = fs::metadata(f)
             .map(|m| format!(" ({})", format_bytes(m.len())))
             .unwrap_or_default();
-        println!("  {} {}{}", style("✓").green().bold(), f.display(), style(size).dim());
+        println!(
+            "  {} {}{}",
+            style("✓").green().bold(),
+            f.display(),
+            style(size).dim()
+        );
     }
     println!(
         "{}",
@@ -651,10 +661,7 @@ pub fn extract_youtube_id(url: &str) -> Option<String> {
 
 /// Fast-path for standalone YouTube thumbnails: fetches `maxresdefault.jpg` (or fallback)
 /// directly from `i.ytimg.com` without starting Python/yt-dlp (~300ms vs ~7,700ms).
-fn try_fast_youtube_thumb(
-    opts: &DownloadOptions,
-    ffmpeg: Option<&Path>,
-) -> Option<PathBuf> {
+fn try_fast_youtube_thumb(opts: &DownloadOptions, ffmpeg: Option<&Path>) -> Option<PathBuf> {
     if opts.cookies_browser.is_some()
         || opts.cookies_file.is_some()
         || Platform::from_url(&opts.url) != Platform::YouTube
@@ -727,11 +734,7 @@ fn try_fast_youtube_thumb(
 
     let temp_jpg = chosen?;
 
-    let req_fmt = opts
-        .thumb_format
-        .as_deref()
-        .unwrap_or("png")
-        .to_lowercase();
+    let req_fmt = opts.thumb_format.as_deref().unwrap_or("png").to_lowercase();
 
     let final_path = if req_fmt == "png" || req_fmt == "webp" {
         let ff = ffmpeg?;
@@ -817,7 +820,9 @@ pub fn run_download(opts: &DownloadOptions, cfg: &QlipConfig) -> Result<()> {
     }
 
     let mut cmd = Command::new(&yt_dlp);
-    cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(&args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -835,11 +840,9 @@ pub fn run_download(opts: &DownloadOptions, cfg: &QlipConfig) -> Result<()> {
 
     let pb = ProgressBar::new(1000);
     pb.set_style(
-        ProgressStyle::with_template(
-            "{spinner:.cyan} [{bar:32.cyan/blue}] {pos:>5}% | {msg}",
-        )
-        .unwrap()
-        .progress_chars("=>-"),
+        ProgressStyle::with_template("{spinner:.cyan} [{bar:32.cyan/blue}] {pos:>5}% | {msg}")
+            .unwrap()
+            .progress_chars("=>-"),
     );
     pb.set_message("Starting...");
 
@@ -922,7 +925,12 @@ pub fn run_download(opts: &DownloadOptions, cfg: &QlipConfig) -> Result<()> {
             if status.success() {
                 pb.finish_with_message("Done!");
                 println!("{} Download complete.", style("✓").green().bold());
-                let saved = finalize_live_part_files(&opts.output_dir, &before_snapshot, ffmpeg.as_deref(), false);
+                let saved = finalize_live_part_files(
+                    &opts.output_dir,
+                    &before_snapshot,
+                    ffmpeg.as_deref(),
+                    false,
+                );
                 print_saved_files(&saved);
                 return Ok(());
             } else {
@@ -941,7 +949,8 @@ pub fn run_download(opts: &DownloadOptions, cfg: &QlipConfig) -> Result<()> {
 
     let _ = child.wait();
     let _ = stderr_handle.join();
-    let saved = finalize_live_part_files(&opts.output_dir, &before_snapshot, ffmpeg.as_deref(), true);
+    let saved =
+        finalize_live_part_files(&opts.output_dir, &before_snapshot, ffmpeg.as_deref(), true);
     if timed_out {
         println!(
             "{} Live recording stopped after {:?}.",
@@ -949,10 +958,7 @@ pub fn run_download(opts: &DownloadOptions, cfg: &QlipConfig) -> Result<()> {
             opts.duration.unwrap(),
         );
     } else if interrupted.load(Ordering::SeqCst) {
-        println!(
-            "{} Stopped by user.",
-            style("!").yellow().bold(),
-        );
+        println!("{} Stopped by user.", style("!").yellow().bold(),);
     }
     print_saved_files(&saved);
     Ok(())

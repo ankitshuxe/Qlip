@@ -20,7 +20,10 @@ impl CaptionsMode {
             "auto" => Ok(Self::Auto),
             "only" => Ok(Self::Only),
             "off" => Ok(Self::Off),
-            other => bail!("Invalid --captions mode '{}'. Use: auto, only, or off.", other),
+            other => bail!(
+                "Invalid --captions mode '{}'. Use: auto, only, or off.",
+                other
+            ),
         }
     }
 }
@@ -80,10 +83,9 @@ fn round3(n: f64) -> f64 {
 
 fn pick_format(formats: &[TrackFormat]) -> Option<(String, String)> {
     for want in ["json3", "vtt"] {
-        if let Some(f) = formats
-            .iter()
-            .find(|f| f.ext.as_deref() == Some(want) && f.url.as_deref().is_some_and(|u| !u.is_empty()))
-        {
+        if let Some(f) = formats.iter().find(|f| {
+            f.ext.as_deref() == Some(want) && f.url.as_deref().is_some_and(|u| !u.is_empty())
+        }) {
             return Some((f.url.clone().unwrap(), want.to_string()));
         }
     }
@@ -94,6 +96,7 @@ fn pick_format(formats: &[TrackFormat]) -> Option<(String, String)> {
 /// Priority:
 /// 1. Human-uploaded captions matching `lang`
 /// 2. `<lang>-orig` automatic speech recognition (or bare `<lang>` only if YouTube reports that as spoken language)
+///
 /// Never selects automatic translations.
 pub fn pick_track(info: &VideoCaptionInfo, lang: &str) -> Option<PickedTrack> {
     let wanted = lang.trim().to_lowercase();
@@ -247,7 +250,11 @@ pub fn parse_json3(body: &str) -> Result<(Vec<WordTimestamp>, CaptionTiming)> {
         }
     }
 
-    words.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+    words.sort_by(|a, b| {
+        a.start
+            .partial_cmp(&b.start)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     for i in 0..words.len().saturating_sub(1) {
         let next_start = words[i + 1].start;
         if words[i].end > next_start {
@@ -266,7 +273,11 @@ pub fn parse_json3(body: &str) -> Result<(Vec<WordTimestamp>, CaptionTiming)> {
 }
 
 fn parse_vtt_time(stamp: &str) -> Option<f64> {
-    let parts: Vec<f64> = stamp.trim().split(':').filter_map(|p| p.parse().ok()).collect();
+    let parts: Vec<f64> = stamp
+        .trim()
+        .split(':')
+        .filter_map(|p| p.parse().ok())
+        .collect();
     match parts.len() {
         3 => Some(parts[0] * 3600.0 + parts[1] * 60.0 + parts[2]),
         2 => Some(parts[0] * 60.0 + parts[1]),
@@ -417,7 +428,11 @@ pub fn fetch_youtube_captions(
         .output()
         .with_context(|| format!("Failed to fetch caption track {}", picked.track))?;
     if !out.status.success() {
-        bail!("Failed to download caption track {} (curl exit {:?})", picked.track, out.status.code());
+        bail!(
+            "Failed to download caption track {} (curl exit {:?})",
+            picked.track,
+            out.status.code()
+        );
     }
     let body = String::from_utf8_lossy(&out.stdout).to_string();
 
@@ -439,8 +454,14 @@ pub fn fetch_youtube_captions(
         .next()
         .unwrap_or("")
         .to_string();
-    let req_base = lang.to_lowercase().split('-').next().unwrap_or("").to_string();
-    let translated = picked.kind == CaptionKind::Uploaded && !spoken_base.is_empty() && spoken_base != req_base;
+    let req_base = lang
+        .to_lowercase()
+        .split('-')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let translated =
+        picked.kind == CaptionKind::Uploaded && !spoken_base.is_empty() && spoken_base != req_base;
 
     Ok(Some(CaptionResult {
         kind: picked.kind,
@@ -468,7 +489,10 @@ impl TranscriptFormat {
             "srt" => Ok(Self::Srt),
             "vtt" | "webvtt" => Ok(Self::Vtt),
             "json" => Ok(Self::Json),
-            other => bail!("Invalid transcript format '{}'. Use: txt, srt, vtt, or json.", other),
+            other => bail!(
+                "Invalid transcript format '{}'. Use: txt, srt, vtt, or json.",
+                other
+            ),
         }
     }
 
@@ -504,7 +528,11 @@ pub fn render_transcript(
             for (i, chunk) in words.chunks(4).enumerate() {
                 let s = format_cue_time(chunk[0].start, ',');
                 let e = format_cue_time(chunk[chunk.len() - 1].end, ',');
-                let text = chunk.iter().map(|w| w.word.trim()).collect::<Vec<_>>().join(" ");
+                let text = chunk
+                    .iter()
+                    .map(|w| w.word.trim())
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 out.push_str(&format!("{}\n{} --> {}\n{}\n\n", i + 1, s, e, text));
             }
             out
@@ -514,13 +542,21 @@ pub fn render_transcript(
             for chunk in words.chunks(4) {
                 let s = format_cue_time(chunk[0].start, '.');
                 let e = format_cue_time(chunk[chunk.len() - 1].end, '.');
-                let text = chunk.iter().map(|w| w.word.trim()).collect::<Vec<_>>().join(" ");
+                let text = chunk
+                    .iter()
+                    .map(|w| w.word.trim())
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 out.push_str(&format!("{} --> {}\n{}\n\n", s, e, text));
             }
             out
         }
         TranscriptFormat::Json => {
-            let text = words.iter().map(|w| w.word.trim()).collect::<Vec<_>>().join(" ");
+            let text = words
+                .iter()
+                .map(|w| w.word.trim())
+                .collect::<Vec<_>>()
+                .join(" ");
             serde_json::to_string_pretty(&serde_json::json!({
                 "source": source,
                 "duration": duration,
@@ -554,7 +590,11 @@ pub fn render_transcript(
                 if term || pause || cur.len() >= 20 || next.is_none() {
                     let s = cur[0].start.max(0.0) as u64;
                     let e = cur[cur.len() - 1].end.max(0.0) as u64;
-                    let text = cur.iter().map(|cw| cw.word.trim()).collect::<Vec<_>>().join(" ");
+                    let text = cur
+                        .iter()
+                        .map(|cw| cw.word.trim())
+                        .collect::<Vec<_>>()
+                        .join(" ");
                     lines.push(format!(
                         "[{:02}:{:02} -> {:02}:{:02}] {}\n",
                         s / 60,

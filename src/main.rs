@@ -14,12 +14,16 @@ mod workspace;
 
 use anyhow::Result;
 use ass::{generate_kinetic_ass, KineticAssOptions, WordTimestamp};
-use captions::{fetch_youtube_captions, render_transcript, slice_words, CaptionsMode, TranscriptFormat};
+use captions::{
+    fetch_youtube_captions, render_transcript, slice_words, CaptionsMode, TranscriptFormat,
+};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use compile::{run_compile, CompileOptions};
 use config::{load_config, pick_folder_dialog, save_config, QlipConfig};
 use console::style;
-use ffmpeg::{burn_subtitles, cut_video, mix_bgm, probe_video, reframe_video, splice_timeline, AspectPreset};
+use ffmpeg::{
+    burn_subtitles, cut_video, mix_bgm, probe_video, reframe_video, splice_timeline, AspectPreset,
+};
 use interactive::{print_settings, run_interactive, run_settings_menu};
 use runner::{
     check_ffmpeg, check_ffprobe, fetch_info, find_binary, install_hint_ffmpeg, install_hint_yt_dlp,
@@ -490,8 +494,12 @@ fn execute_download(url: String, flags: DlFlags, cfg: &QlipConfig) -> Result<()>
         clip_range,
         output_dir,
         filename: flags.name,
-        cookies_browser: flags.cookies.or_else(|| cfg.default_cookies_browser.clone()),
-        cookies_file: flags.cookies_file.or_else(|| cfg.default_cookies_file.clone()),
+        cookies_browser: flags
+            .cookies
+            .or_else(|| cfg.default_cookies_browser.clone()),
+        cookies_file: flags
+            .cookies_file
+            .or_else(|| cfg.default_cookies_file.clone()),
         live_from_start: flags.live_from_start,
         duration,
         thumbnail: flags.thumbnail,
@@ -516,7 +524,12 @@ fn run_doctor(cfg: &QlipConfig) {
                 .ok()
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 .unwrap_or_else(|| "unknown".into());
-            println!("  {} yt-dlp {} ({})", style("✓").green().bold(), ver, p.display());
+            println!(
+                "  {} yt-dlp {} ({})",
+                style("✓").green().bold(),
+                ver,
+                p.display()
+            );
             if is_yt_dlp_older_than_90_days(&ver) {
                 println!(
                     "  {} yt-dlp {} may be older than 90 days. Run `qlip update` to upgrade.",
@@ -729,7 +742,9 @@ fn main() -> Result<()> {
                 changed = true;
             }
             if pick_output {
-                if let Some(dir) = pick_folder_dialog("Select Qlip Downloads folder", Some(&cfg.output_dir)) {
+                if let Some(dir) =
+                    pick_folder_dialog("Select Qlip Downloads folder", Some(&cfg.output_dir))
+                {
                     cfg.output_dir = dir;
                     changed = true;
                 }
@@ -801,7 +816,11 @@ fn main() -> Result<()> {
             }
             if changed {
                 let path = save_config(&cfg)?;
-                println!("{} Saved settings to {}", style("✓").green().bold(), path.display());
+                println!(
+                    "{} Saved settings to {}",
+                    style("✓").green().bold(),
+                    path.display()
+                );
             }
             print_settings(&cfg)?;
             Ok(())
@@ -848,7 +867,10 @@ fn main() -> Result<()> {
                         ("Output     ", &ws.output),
                     ] {
                         let st = dir_stats(p);
-                        println!("  {} : {} ({} files, {:.2} MB)", label, st.path, st.files, st.size_mb);
+                        println!(
+                            "  {} : {} ({} files, {:.2} MB)",
+                            label, st.path, st.files, st.size_mb
+                        );
                     }
                 }
                 return Ok(());
@@ -878,7 +900,10 @@ fn main() -> Result<()> {
                 match st.as_str() {
                     "is_upcoming" => println!("  Status   : {}", style("UPCOMING").yellow().bold()),
                     "was_live" => {
-                        let dur = info.duration_sec.map(format_seconds).unwrap_or_else(|| "unknown".into());
+                        let dur = info
+                            .duration_sec
+                            .map(format_seconds)
+                            .unwrap_or_else(|| "unknown".into());
                         println!("  Status   : VOD (was live, {})", dur);
                     }
                     _ => {
@@ -931,14 +956,19 @@ fn main() -> Result<()> {
             let ws = Workspace::resolve(&cfg);
             ws.ensure_dirs()?;
 
-            let (mut words, dur, base_name) = if source.starts_with("http://") || source.starts_with("https://") {
+            let (mut words, dur, base_name) = if source.starts_with("http://")
+                || source.starts_with("https://")
+            {
                 if mode == CaptionsMode::Off {
                     anyhow::bail!("--captions off requires a local Whisper/STT endpoint (not yet configured).");
                 }
                 let ck = cookies.or_else(|| cfg.default_cookies_browser.clone());
                 let ckf = cookies_file.or_else(|| cfg.default_cookies_file.clone());
-                let res = fetch_youtube_captions(&source, &lang, ck.as_deref(), ckf.as_deref(), &cfg)?
-                    .ok_or_else(|| anyhow::anyhow!("No usable '{}' captions found for {}", lang, source))?;
+                let res =
+                    fetch_youtube_captions(&source, &lang, ck.as_deref(), ckf.as_deref(), &cfg)?
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("No usable '{}' captions found for {}", lang, source)
+                        })?;
                 println!(
                     "{} Using YouTube captions ({:?}, track {}, {:?}): {} words",
                     style("✓").green().bold(),
@@ -947,16 +977,22 @@ fn main() -> Result<()> {
                     res.timing,
                     res.words.len()
                 );
-                let d = res.duration.or_else(|| res.words.last().map(|w| w.end)).unwrap_or(0.0);
+                let d = res
+                    .duration
+                    .or_else(|| res.words.last().map(|w| w.end))
+                    .unwrap_or(0.0);
                 (res.words, d, res.name)
             } else {
                 let raw = fs::read_to_string(&source)?;
-                let val: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))?;
+                let val: serde_json::Value =
+                    serde_json::from_str(raw.trim_start_matches('\u{feff}'))?;
                 let ws_arr = if val.is_array() {
                     serde_json::from_value::<Vec<WordTimestamp>>(val)?
                 } else {
                     serde_json::from_value::<Vec<WordTimestamp>>(
-                        val.get("words").cloned().unwrap_or(serde_json::Value::Array(vec![])),
+                        val.get("words")
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Array(vec![])),
                     )?
                 };
                 let d = ws_arr.last().map(|w| w.end).unwrap_or(0.0);
@@ -984,7 +1020,11 @@ fn main() -> Result<()> {
                 fs::create_dir_all(parent)?;
             }
             fs::write(&out_path, rendered)?;
-            println!("{} Saved transcript: {}", style("✓").green().bold(), out_path.display());
+            println!(
+                "{} Saved transcript: {}",
+                style("✓").green().bold(),
+                out_path.display()
+            );
             Ok(())
         }
         Some(Commands::Cut {
@@ -996,8 +1036,9 @@ fn main() -> Result<()> {
             reencode,
             output,
         }) => {
-            let ffmpeg = check_ffmpeg(&cfg)
-                .ok_or_else(|| anyhow::anyhow!("ffmpeg not found. Install: {}", install_hint_ffmpeg()))?;
+            let ffmpeg = check_ffmpeg(&cfg).ok_or_else(|| {
+                anyhow::anyhow!("ffmpeg not found. Install: {}", install_hint_ffmpeg())
+            })?;
             let ffprobe = check_ffprobe(&cfg);
             let ws = Workspace::resolve(&cfg);
             ws.ensure_dirs()?;
@@ -1014,15 +1055,25 @@ fn main() -> Result<()> {
             let skips: Vec<TimeWindow> = match skip {
                 Some(ref sk) => parse_range_list(sk)?
                     .into_iter()
-                    .map(|s| TimeWindow { start: s.start, end: s.end })
+                    .map(|s| TimeWindow {
+                        start: s.start,
+                        end: s.end,
+                    })
                     .collect(),
                 None => vec![],
             };
-            let meta = ffprobe.as_deref().and_then(|fp| probe_video(fp, &video).ok());
-            let resolved = resolve_timeline(&raw_segs, &skips, 0.0, meta.as_ref().map(|m| m.duration))?;
-            let stem = video.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "clip".into());
+            let meta = ffprobe
+                .as_deref()
+                .and_then(|fp| probe_video(fp, &video).ok());
+            let resolved =
+                resolve_timeline(&raw_segs, &skips, 0.0, meta.as_ref().map(|m| m.duration))?;
+            let stem = video
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "clip".into());
             let out_path = output.unwrap_or_else(|| {
-                ws.segments.join(format!("{}{}.mp4", stem, timeline_suffix(&resolved)))
+                ws.segments
+                    .join(format!("{}{}.mp4", stem, timeline_suffix(&resolved)))
             });
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent)?;
@@ -1030,12 +1081,23 @@ fn main() -> Result<()> {
 
             if resolved.len() == 1 && skips.is_empty() {
                 let s = &resolved[0];
-                cut_video(&ffmpeg, &video, &out_path, s.start, s.end - s.start, reencode)?;
+                cut_video(
+                    &ffmpeg,
+                    &video,
+                    &out_path,
+                    s.start,
+                    s.end - s.start,
+                    reencode,
+                )?;
             } else {
                 let has_audio = meta.map(|m| m.has_audio).unwrap_or(true);
                 splice_timeline(&ffmpeg, &video, &out_path, &resolved, has_audio)?;
             }
-            println!("{} Saved cut: {}", style("✓").green().bold(), out_path.display());
+            println!(
+                "{} Saved cut: {}",
+                style("✓").green().bold(),
+                out_path.display()
+            );
             Ok(())
         }
         Some(Commands::Stitch {
@@ -1048,8 +1110,9 @@ fn main() -> Result<()> {
             output_subtitles,
             output,
         }) => {
-            let ffmpeg = check_ffmpeg(&cfg)
-                .ok_or_else(|| anyhow::anyhow!("ffmpeg not found. Install: {}", install_hint_ffmpeg()))?;
+            let ffmpeg = check_ffmpeg(&cfg).ok_or_else(|| {
+                anyhow::anyhow!("ffmpeg not found. Install: {}", install_hint_ffmpeg())
+            })?;
             let ffprobe = check_ffprobe(&cfg);
             let ws = Workspace::resolve(&cfg);
             ws.ensure_dirs()?;
@@ -1066,35 +1129,53 @@ fn main() -> Result<()> {
             let skips: Vec<TimeWindow> = match skip {
                 Some(ref sk) => parse_range_list(sk)?
                     .into_iter()
-                    .map(|s| TimeWindow { start: s.start, end: s.end })
+                    .map(|s| TimeWindow {
+                        start: s.start,
+                        end: s.end,
+                    })
                     .collect(),
                 None => vec![],
             };
-            let meta = ffprobe.as_deref().and_then(|fp| probe_video(fp, &video).ok());
-            let resolved = resolve_timeline(&raw_segs, &skips, 0.0, meta.as_ref().map(|m| m.duration))?;
-            let stem = video.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "clip".into());
+            let meta = ffprobe
+                .as_deref()
+                .and_then(|fp| probe_video(fp, &video).ok());
+            let resolved =
+                resolve_timeline(&raw_segs, &skips, 0.0, meta.as_ref().map(|m| m.duration))?;
+            let stem = video
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "clip".into());
             let suf = timeline_suffix(&resolved);
-            let out_path = output.unwrap_or_else(|| ws.segments.join(format!("{}_stitched{}.mp4", stem, suf)));
+            let out_path =
+                output.unwrap_or_else(|| ws.segments.join(format!("{}_stitched{}.mp4", stem, suf)));
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent)?;
             }
             let has_audio = meta.map(|m| m.has_audio).unwrap_or(true);
             splice_timeline(&ffmpeg, &video, &out_path, &resolved, has_audio)?;
-            println!("{} Saved stitched video: {}", style("✓").green().bold(), out_path.display());
+            println!(
+                "{} Saved stitched video: {}",
+                style("✓").green().bold(),
+                out_path.display()
+            );
 
             if let Some(ref sub_path) = subtitles {
                 let raw = fs::read_to_string(sub_path)?;
-                let val: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))?;
+                let val: serde_json::Value =
+                    serde_json::from_str(raw.trim_start_matches('\u{feff}'))?;
                 let src_words: Vec<WordTimestamp> = if val.is_array() {
                     serde_json::from_value(val)?
                 } else {
                     serde_json::from_value(
-                        val.get("words").cloned().unwrap_or(serde_json::Value::Array(vec![])),
+                        val.get("words")
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Array(vec![])),
                     )?
                 };
                 let remapped = remap_timeline_word_timestamps(&src_words, &resolved);
                 let out_sub = output_subtitles.unwrap_or_else(|| {
-                    ws.transcripts.join(format!("{}_stitched{}.whisper.json", stem, suf))
+                    ws.transcripts
+                        .join(format!("{}_stitched{}.whisper.json", stem, suf))
                 });
                 if let Some(parent) = out_sub.parent() {
                     fs::create_dir_all(parent)?;
@@ -1104,7 +1185,11 @@ fn main() -> Result<()> {
                     "words": remapped,
                 }))?;
                 fs::write(&out_sub, json)?;
-                println!("{} Saved re-timed subtitles: {}", style("✓").green().bold(), out_sub.display());
+                println!(
+                    "{} Saved re-timed subtitles: {}",
+                    style("✓").green().bold(),
+                    out_sub.display()
+                );
             }
             Ok(())
         }
@@ -1114,20 +1199,29 @@ fn main() -> Result<()> {
             mode,
             output,
         }) => {
-            let ffmpeg = check_ffmpeg(&cfg)
-                .ok_or_else(|| anyhow::anyhow!("ffmpeg not found. Install: {}", install_hint_ffmpeg()))?;
+            let ffmpeg = check_ffmpeg(&cfg).ok_or_else(|| {
+                anyhow::anyhow!("ffmpeg not found. Install: {}", install_hint_ffmpeg())
+            })?;
             let ws = Workspace::resolve(&cfg);
             ws.ensure_dirs()?;
             let preset = AspectPreset::parse(&aspect);
-            let stem = video.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "video".into());
+            let stem = video
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "video".into());
             let out_path = output.unwrap_or_else(|| {
-                ws.segments.join(format!("{}_{}_{}.mp4", stem, preset.slug(), mode))
+                ws.segments
+                    .join(format!("{}_{}_{}.mp4", stem, preset.slug(), mode))
             });
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent)?;
             }
             reframe_video(&ffmpeg, &video, &out_path, &preset, &mode)?;
-            println!("{} Saved reframed video: {}", style("✓").green().bold(), out_path.display());
+            println!(
+                "{} Saved reframed video: {}",
+                style("✓").green().bold(),
+                out_path.display()
+            );
             Ok(())
         }
         Some(Commands::Subtitle {
@@ -1143,13 +1237,17 @@ fn main() -> Result<()> {
             no_ducking,
             output,
         }) => {
-            let ffmpeg = check_ffmpeg(&cfg)
-                .ok_or_else(|| anyhow::anyhow!("ffmpeg not found. Install: {}", install_hint_ffmpeg()))?;
+            let ffmpeg = check_ffmpeg(&cfg).ok_or_else(|| {
+                anyhow::anyhow!("ffmpeg not found. Install: {}", install_hint_ffmpeg())
+            })?;
             let ffprobe = check_ffprobe(&cfg);
             let ws = Workspace::resolve(&cfg);
             ws.ensure_dirs()?;
 
-            let stem = video.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "video".into());
+            let stem = video
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "video".into());
             let is_ass = sub
                 .extension()
                 .and_then(|e| e.to_str())
@@ -1159,12 +1257,15 @@ fn main() -> Result<()> {
                 sub.clone()
             } else {
                 let raw = fs::read_to_string(&sub)?;
-                let val: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))?;
+                let val: serde_json::Value =
+                    serde_json::from_str(raw.trim_start_matches('\u{feff}'))?;
                 let words: Vec<WordTimestamp> = if val.is_array() {
                     serde_json::from_value(val)?
                 } else {
                     serde_json::from_value(
-                        val.get("words").cloned().unwrap_or(serde_json::Value::Array(vec![])),
+                        val.get("words")
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Array(vec![])),
                     )?
                 };
                 let ass_text = generate_kinetic_ass(
@@ -1183,7 +1284,8 @@ fn main() -> Result<()> {
                 target_ass
             };
 
-            let out_path = output.unwrap_or_else(|| ws.output.join(format!("{}_subtitled.mp4", stem)));
+            let out_path =
+                output.unwrap_or_else(|| ws.output.join(format!("{}_subtitled.mp4", stem)));
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent)?;
             }
@@ -1196,12 +1298,24 @@ fn main() -> Result<()> {
                     .and_then(|fp| probe_video(fp, &burned_tmp).ok())
                     .map(|m| m.has_audio)
                     .unwrap_or(true);
-                mix_bgm(&ffmpeg, &burned_tmp, bgm_path, &out_path, bgm_volume, !no_ducking, has_audio)?;
+                mix_bgm(
+                    &ffmpeg,
+                    &burned_tmp,
+                    bgm_path,
+                    &out_path,
+                    bgm_volume,
+                    !no_ducking,
+                    has_audio,
+                )?;
                 let _ = fs::remove_file(&burned_tmp);
             } else {
                 burn_subtitles(&ffmpeg, &video, &ass_path, &out_path)?;
             }
-            println!("{} Saved subtitled video: {}", style("✓").green().bold(), out_path.display());
+            println!(
+                "{} Saved subtitled video: {}",
+                style("✓").green().bold(),
+                out_path.display()
+            );
             Ok(())
         }
         Some(Commands::Doctor) => {
@@ -1210,7 +1324,11 @@ fn main() -> Result<()> {
         }
         Some(Commands::Update) => {
             let yt_dlp = require_yt_dlp(&cfg)?;
-            println!("{} Updating yt-dlp via {} -U ...", style("==>").cyan().bold(), yt_dlp.display());
+            println!(
+                "{} Updating yt-dlp via {} -U ...",
+                style("==>").cyan().bold(),
+                yt_dlp.display()
+            );
             let status = Command::new(&yt_dlp).arg("-U").status()?;
             if status.success() {
                 Ok(())

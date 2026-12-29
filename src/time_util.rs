@@ -9,7 +9,10 @@ pub fn parse_time_to_seconds(input: &str) -> Result<u64> {
     }
     let parts: Vec<&str> = trimmed.split(':').collect();
     if parts.len() > 3 {
-        bail!("Invalid time format '{}'. Use SS, MM:SS, or HH:MM:SS", input);
+        bail!(
+            "Invalid time format '{}'. Use SS, MM:SS, or HH:MM:SS",
+            input
+        );
     }
     let mut total: u64 = 0;
     for (idx, part) in parts.iter().rev().enumerate() {
@@ -88,7 +91,11 @@ pub fn parse_duration_str(input: &str) -> Result<Duration> {
                 'h' => total_secs += n * 3600,
                 'm' => total_secs += n * 60,
                 's' => total_secs += n,
-                _ => bail!("Unknown duration unit '{}' in '{}'. Use h, m, or s.", ch, input),
+                _ => bail!(
+                    "Unknown duration unit '{}' in '{}'. Use h, m, or s.",
+                    ch,
+                    input
+                ),
             }
         }
     }
@@ -125,7 +132,10 @@ mod tests {
     fn test_parse_duration() {
         assert_eq!(parse_duration_str("45").unwrap(), Duration::from_secs(45));
         assert_eq!(parse_duration_str("5m").unwrap(), Duration::from_secs(300));
-        assert_eq!(parse_duration_str("1h30m10s").unwrap(), Duration::from_secs(5410));
+        assert_eq!(
+            parse_duration_str("1h30m10s").unwrap(),
+            Duration::from_secs(5410)
+        );
         assert!(parse_duration_str("0s").is_err());
     }
 }

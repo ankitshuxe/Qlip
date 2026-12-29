@@ -110,7 +110,9 @@ impl Intent {
                 }
                 parts.join(" | ")
             }
-            Intent::Thumb { format, output_dir, .. } => {
+            Intent::Thumb {
+                format, output_dir, ..
+            } => {
                 let fmt = format.as_deref().unwrap_or("png").to_uppercase();
                 let mut s = format!("Thumbnail ({})", fmt);
                 if let Some(dir) = output_dir {
@@ -175,9 +177,10 @@ impl Intent {
 /// Extract the first HTTP(S) URL from freeform text, trimming trailing sentence punctuation.
 pub fn extract_url(text: &str) -> Option<String> {
     for tok in text.split_whitespace() {
-        let cleaned = tok.trim_matches(|c: char| matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']'));
+        let cleaned =
+            tok.trim_matches(|c: char| matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']'));
         if cleaned.starts_with("http://") || cleaned.starts_with("https://") {
-            let trimmed = cleaned.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'));
+            let trimmed = cleaned.trim_end_matches(['.', ',', ';', ':', '!', '?']);
             return Some(trimmed.to_string());
         }
     }
@@ -193,7 +196,9 @@ fn is_timestamp_token(s: &str) -> bool {
         let parts: Vec<&str> = clean.split(':').collect();
         parts.len() >= 2
             && parts.len() <= 3
-            && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
     } else {
         false
     }
@@ -203,7 +208,8 @@ fn is_timestamp_token(s: &str) -> bool {
 pub fn extract_time_range(text: &str) -> Option<(u64, u64)> {
     // Pattern 1: direct `START-END` token containing `:` (e.g. `55:30-55:40` or `00:01:20-00:02:45`)
     for tok in text.split_whitespace() {
-        let clean = tok.trim_matches(|c: char| matches!(c, ',' | '.' | ';' | '!' | '?' | '(' | ')'));
+        let clean =
+            tok.trim_matches(|c: char| matches!(c, ',' | '.' | ';' | '!' | '?' | '(' | ')'));
         if clean.starts_with("http://") || clean.starts_with("https://") {
             continue;
         }
@@ -234,18 +240,17 @@ pub fn extract_time_range(text: &str) -> Option<(u64, u64)> {
         if words[i].starts_with("http://") || words[i].starts_with("https://") {
             continue;
         }
-        if is_timestamp_token(&words[i]) {
-            if i + 2 < words.len()
-                && matches!(words[i + 1].as_str(), "to" | "-" | "and" | "until" | "till")
-                && is_timestamp_token(&words[i + 2])
-            {
-                if let (Ok(s), Ok(e)) = (
-                    parse_time_to_seconds(&words[i]),
-                    parse_time_to_seconds(&words[i + 2]),
-                ) {
-                    if s < e {
-                        return Some((s, e));
-                    }
+        if is_timestamp_token(&words[i])
+            && i + 2 < words.len()
+            && matches!(words[i + 1].as_str(), "to" | "-" | "and" | "until" | "till")
+            && is_timestamp_token(&words[i + 2])
+        {
+            if let (Ok(s), Ok(e)) = (
+                parse_time_to_seconds(&words[i]),
+                parse_time_to_seconds(&words[i + 2]),
+            ) {
+                if s < e {
+                    return Some((s, e));
                 }
             }
         }
@@ -291,7 +296,10 @@ pub fn extract_duration(text: &str) -> Option<Duration> {
             continue;
         }
         // Compact form: `30s`, `5m`, `1h30m`
-        if w.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+        if w.chars()
+            .next()
+            .map(|c| c.is_ascii_digit())
+            .unwrap_or(false)
             && !w.contains(':')
             && !w.contains('-')
             && (w.ends_with('s') || w.ends_with('m') || w.ends_with('h'))
@@ -335,10 +343,19 @@ pub fn extract_clip_count(text: &str) -> Option<u32> {
                 continue;
             }
             let window_end = (i + 3).min(words.len());
-            for j in (i + 1)..window_end {
+            for word in words.iter().take(window_end).skip(i + 1) {
                 if matches!(
-                    words[j].as_str(),
-                    "short" | "shorts" | "clip" | "clips" | "moment" | "moments" | "reel" | "reels" | "tiktok" | "tiktoks"
+                    word.as_str(),
+                    "short"
+                        | "shorts"
+                        | "clip"
+                        | "clips"
+                        | "moment"
+                        | "moments"
+                        | "reel"
+                        | "reels"
+                        | "tiktok"
+                        | "tiktoks"
                 ) {
                     return Some(n);
                 }
@@ -364,7 +381,11 @@ fn extract_quality(lower: &str) -> Option<String> {
     if lower.contains("1440p") || lower.contains("2k") || lower.contains("qhd") {
         return Some("1440p".to_string());
     }
-    if lower.contains("1080p") || lower.contains("full hd") || lower.contains("fhd") || lower.contains("1080") {
+    if lower.contains("1080p")
+        || lower.contains("full hd")
+        || lower.contains("fhd")
+        || lower.contains("1080")
+    {
         return Some("1080p".to_string());
     }
     if lower.contains("720p") || lower.contains("720") {
@@ -412,7 +433,11 @@ fn extract_output_dir(text: &str) -> Option<PathBuf> {
         }
         // Windows drive path: C:\... or D:/...
         if clean.len() >= 3
-            && clean.chars().next().map(|c| c.is_ascii_alphabetic()).unwrap_or(false)
+            && clean
+                .chars()
+                .next()
+                .map(|c| c.is_ascii_alphabetic())
+                .unwrap_or(false)
             && clean.as_bytes().get(1) == Some(&b':')
             && (clean.as_bytes().get(2) == Some(&b'\\') || clean.as_bytes().get(2) == Some(&b'/'))
         {
@@ -489,10 +514,29 @@ pub fn parse_prompt(raw: &str) -> Option<Intent> {
         if has_any(&lower, &["update", "upgrade"]) {
             return Some(Intent::Update);
         }
-        if has_any(&lower, &["doctor", "check setup", "check system", "diagnose", "installed"]) {
+        if has_any(
+            &lower,
+            &[
+                "doctor",
+                "check setup",
+                "check system",
+                "diagnose",
+                "installed",
+            ],
+        ) {
             return Some(Intent::Doctor);
         }
-        if has_any(&lower, &["setting", "config", "folder", "directory", "save location", "default"]) {
+        if has_any(
+            &lower,
+            &[
+                "setting",
+                "config",
+                "folder",
+                "directory",
+                "save location",
+                "default",
+            ],
+        ) {
             return Some(Intent::Settings);
         }
         return None;
@@ -506,15 +550,23 @@ pub fn parse_prompt(raw: &str) -> Option<Intent> {
     let thumb_fmt = extract_thumb_format(&lower);
     let cookies_browser = extract_cookies_browser(&lower);
     let output_dir = extract_output_dir(trimmed);
-    let fast_cut = has_any(&lower, &["fast", "quick", "instant", "no re-encode", "no reencode"]);
-    let live_from_start = has_any(&lower, &["from start", "from the start", "from beginning", "dvr"]);
+    let fast_cut = has_any(
+        &lower,
+        &["fast", "quick", "instant", "no re-encode", "no reencode"],
+    );
+    let live_from_start = has_any(
+        &lower,
+        &["from start", "from the start", "from beginning", "dvr"],
+    );
     let wants_thumb_word = has_any(
         &lower,
         &["thumbnail", "thumb", "cover", "poster", "banner", "picture"],
     );
     let wants_video_word = has_any(
         &lower,
-        &["video", "mp4", "mp3", "audio", "stream", "live", "vod", "song", "music"],
+        &[
+            "video", "mp4", "mp3", "audio", "stream", "live", "vod", "song", "music",
+        ],
     );
 
     // 0. Stream Compilation intent (e.g. "compile this stream", "give me a compilation video of ...")
@@ -549,7 +601,16 @@ pub fn parse_prompt(raw: &str) -> Option<Intent> {
                     if words[i + 1..end].iter().any(|w| {
                         matches!(
                             w.as_str(),
-                            "part" | "parts" | "segment" | "segments" | "chapter" | "chapters" | "section" | "sections" | "cut" | "cuts"
+                            "part"
+                                | "parts"
+                                | "segment"
+                                | "segments"
+                                | "chapter"
+                                | "chapters"
+                                | "section"
+                                | "sections"
+                                | "cut"
+                                | "cuts"
                         )
                     }) {
                         segments = Some(n);
@@ -569,8 +630,19 @@ pub fn parse_prompt(raw: &str) -> Option<Intent> {
     }
 
     // 1. Auto-Shorts intent (e.g. "give me 20 funny shorts from this stream", "make vertical tiktoks")
-    let is_shorts = has_any(&lower, &["short", "tiktok", "vertical", "auto clip", "auto-clip", "autoclip", "best moments", "top moments"])
-        || (clip_count.is_some() && !wants_thumb_word);
+    let is_shorts = has_any(
+        &lower,
+        &[
+            "short",
+            "tiktok",
+            "vertical",
+            "auto clip",
+            "auto-clip",
+            "autoclip",
+            "best moments",
+            "top moments",
+        ],
+    ) || (clip_count.is_some() && !wants_thumb_word);
     if is_shorts && time_range.is_none() {
         let clips = clip_count.unwrap_or(20);
         let focus = extract_focus_keywords(&lower);
@@ -613,7 +685,10 @@ pub fn parse_prompt(raw: &str) -> Option<Intent> {
 
     // 2. Explicit thumbnail-only intent
     if wants_thumb_word
-        && !has_any(&lower, &["with thumb", "and thumb", "plus thumb", "+ thumb"])
+        && !has_any(
+            &lower,
+            &["with thumb", "and thumb", "plus thumb", "+ thumb"],
+        )
         && (time_range.is_none() && duration.is_none())
         && (!wants_video_word || lower.contains("only thumb") || lower.contains("thumbnail of"))
     {
@@ -626,7 +701,17 @@ pub fn parse_prompt(raw: &str) -> Option<Intent> {
     }
 
     // 3. Info intent
-    if has_any(&lower, &["info", "details", "metadata", "qualities", "how long", "what is this"]) {
+    if has_any(
+        &lower,
+        &[
+            "info",
+            "details",
+            "metadata",
+            "qualities",
+            "how long",
+            "what is this",
+        ],
+    ) {
         return Some(Intent::Info {
             url,
             cookies_browser,
@@ -635,7 +720,10 @@ pub fn parse_prompt(raw: &str) -> Option<Intent> {
 
     // 4. Clip intent (explicit time range OR clip/cut/trim keyword without auto-shorts)
     if time_range.is_some()
-        || has_any(&lower, &["clip this", "clip from", "cut this", "cut from", "trim "])
+        || has_any(
+            &lower,
+            &["clip this", "clip from", "cut this", "cut from", "trim "],
+        )
     {
         return Some(Intent::Clip {
             url,
@@ -675,7 +763,10 @@ mod tests {
             "https://www.youtube.com/watch?v=jNQXAC9IVRw",
         ] {
             let intent = parse_prompt(phrase).expect(phrase);
-            assert!(matches!(intent, Intent::Download { .. }), "failed for: {phrase}");
+            assert!(
+                matches!(intent, Intent::Download { .. }),
+                "failed for: {phrase}"
+            );
         }
     }
 
@@ -696,7 +787,16 @@ mod tests {
             "clip 00:01:00-00:01:30 https://youtu.be/jNQXAC9IVRw 720p",
         ] {
             let intent = parse_prompt(phrase).expect(phrase);
-            assert!(matches!(intent, Intent::Clip { clip_range: Some(_), .. }), "failed: {phrase}");
+            assert!(
+                matches!(
+                    intent,
+                    Intent::Clip {
+                        clip_range: Some(_),
+                        ..
+                    }
+                ),
+                "failed: {phrase}"
+            );
         }
     }
 
@@ -707,7 +807,12 @@ mod tests {
         )
         .unwrap();
         match intent {
-            Intent::Shorts { clips, focus, layout, .. } => {
+            Intent::Shorts {
+                clips,
+                focus,
+                layout,
+                ..
+            } => {
                 assert_eq!(clips, 20);
                 assert!(focus.unwrap().contains("funny"));
                 assert_eq!(layout, "stack");
@@ -721,9 +826,12 @@ mod tests {
         let t = parse_prompt("give me the png thumbnail of https://youtu.be/jNQXAC9IVRw").unwrap();
         assert!(matches!(t, Intent::Thumb { format: Some(ref f), .. } if f == "png"));
 
-        let d = parse_prompt("record this live https://www.twitch.tv/lofigirl for 5 minutes").unwrap();
+        let d =
+            parse_prompt("record this live https://www.twitch.tv/lofigirl for 5 minutes").unwrap();
         match d {
-            Intent::Download { duration, .. } => assert_eq!(duration, Some(Duration::from_secs(300))),
+            Intent::Download { duration, .. } => {
+                assert_eq!(duration, Some(Duration::from_secs(300)))
+            }
             _ => panic!("expected Download with duration"),
         }
     }
@@ -744,7 +852,10 @@ mod tests {
     fn test_non_url_commands() {
         assert_eq!(parse_prompt("change my folder"), Some(Intent::Settings));
         assert_eq!(parse_prompt("open settings"), Some(Intent::Settings));
-        assert_eq!(parse_prompt("check if everything is installed"), Some(Intent::Doctor));
+        assert_eq!(
+            parse_prompt("check if everything is installed"),
+            Some(Intent::Doctor)
+        );
         assert_eq!(parse_prompt("update yt-dlp"), Some(Intent::Update));
         assert_eq!(parse_prompt("menu"), Some(Intent::Menu));
     }

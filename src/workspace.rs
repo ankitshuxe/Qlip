@@ -57,7 +57,13 @@ impl Workspace {
     }
 
     pub fn ensure_dirs(&self) -> Result<()> {
-        for dir in [&self.root, &self.downloads, &self.transcripts, &self.segments, &self.output] {
+        for dir in [
+            &self.root,
+            &self.downloads,
+            &self.transcripts,
+            &self.segments,
+            &self.output,
+        ] {
             fs::create_dir_all(dir)?;
         }
         Ok(())
@@ -149,7 +155,11 @@ pub fn dir_stats(dir: &Path) -> DirStats {
 
 /// Check if a downloaded MP4 for `video_id` (and optional section) already exists in `dir`.
 #[allow(dead_code)]
-pub fn find_cached_download(dir: &Path, video_id: &str, section: Option<(u64, u64)>) -> Option<PathBuf> {
+pub fn find_cached_download(
+    dir: &Path,
+    video_id: &str,
+    section: Option<(u64, u64)>,
+) -> Option<PathBuf> {
     if !dir.is_dir() {
         return None;
     }

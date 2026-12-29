@@ -73,7 +73,10 @@ pub fn parse_range_list(input: &str) -> Result<Vec<TimelineSegment>> {
         } else if let Some((x, y)) = part.split_once('-') {
             (x, y)
         } else {
-            bail!("Invalid segment '{}'. Expected START-END (e.g. 1:30-1:35).", part);
+            bail!(
+                "Invalid segment '{}'. Expected START-END (e.g. 1:30-1:35).",
+                part
+            );
         };
         let start = parse_flex_time(a)?;
         let end = parse_flex_time(b)?;
@@ -137,7 +140,10 @@ pub fn load_timeline_file(path: &Path) -> Result<Vec<TimelineSegment>> {
         if end <= start {
             bail!("Segment #{} end must be after start", i + 1);
         }
-        let tag = item.tag.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        let tag = item
+            .tag
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
         segs.push(TimelineSegment::new(start, end, tag));
     }
     if segs.is_empty() {
@@ -147,7 +153,10 @@ pub fn load_timeline_file(path: &Path) -> Result<Vec<TimelineSegment>> {
 }
 
 /// Subtract skip windows from segments while preserving play order (allows overlapping/replayed hooks).
-pub fn subtract_windows(segments: &[TimelineSegment], skips: &[TimeWindow]) -> Vec<TimelineSegment> {
+pub fn subtract_windows(
+    segments: &[TimelineSegment],
+    skips: &[TimeWindow],
+) -> Vec<TimelineSegment> {
     let mut kept = Vec::new();
     for seg in segments {
         let mut pieces = vec![seg.clone()];
@@ -169,8 +178,7 @@ pub fn subtract_windows(segments: &[TimelineSegment], skips: &[TimeWindow]) -> V
         }
         kept.extend(pieces);
     }
-    kept
-        .into_iter()
+    kept.into_iter()
         .filter(|s| s.duration >= MIN_SEGMENT_DURATION)
         .collect()
 }
@@ -221,8 +229,14 @@ pub fn plan_bounds(segments: &[TimelineSegment]) -> Option<(f64, f64)> {
     if segments.is_empty() {
         return None;
     }
-    let start = segments.iter().map(|s| s.start).fold(f64::INFINITY, f64::min);
-    let end = segments.iter().map(|s| s.end).fold(f64::NEG_INFINITY, f64::max);
+    let start = segments
+        .iter()
+        .map(|s| s.start)
+        .fold(f64::INFINITY, f64::min);
+    let end = segments
+        .iter()
+        .map(|s| s.end)
+        .fold(f64::NEG_INFINITY, f64::max);
     Some((start, end))
 }
 
@@ -254,7 +268,11 @@ pub fn remap_timeline_word_timestamps(
         accumulated += len;
     }
 
-    result.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+    result.sort_by(|a, b| {
+        a.start
+            .partial_cmp(&b.start)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     result
 }
 
@@ -316,7 +334,13 @@ mod tests {
         assert!((segs[0].start - 90.0).abs() < 0.001);
         assert!((segs[1].end - 20.0).abs() < 0.001);
 
-        let kept = subtract_windows(&segs, &[TimeWindow { start: 5.0, end: 10.0 }]);
+        let kept = subtract_windows(
+            &segs,
+            &[TimeWindow {
+                start: 5.0,
+                end: 10.0,
+            }],
+        );
         assert_eq!(kept.len(), 3);
         assert!((kept[0].start - 90.0).abs() < 0.001);
         assert!((kept[1].start - 0.0).abs() < 0.001 && (kept[1].end - 5.0).abs() < 0.001);
@@ -326,9 +350,27 @@ mod tests {
     #[test]
     fn test_remap_words_across_hook_first_timeline() {
         let words = vec![
-            WordTimestamp { word: "setup".into(), start: 2.0, end: 3.0, probability: None, segment: None },
-            WordTimestamp { word: "bumper".into(), start: 7.0, end: 8.0, probability: None, segment: None },
-            WordTimestamp { word: "hook".into(), start: 91.0, end: 92.0, probability: None, segment: None },
+            WordTimestamp {
+                word: "setup".into(),
+                start: 2.0,
+                end: 3.0,
+                probability: None,
+                segment: None,
+            },
+            WordTimestamp {
+                word: "bumper".into(),
+                start: 7.0,
+                end: 8.0,
+                probability: None,
+                segment: None,
+            },
+            WordTimestamp {
+                word: "hook".into(),
+                start: 91.0,
+                end: 92.0,
+                probability: None,
+                segment: None,
+            },
         ];
         let tl = vec![
             TimelineSegment::new(90.0, 95.0, Some("hook".into())),

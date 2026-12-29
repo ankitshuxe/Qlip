@@ -50,7 +50,13 @@ fn print_banner(cfg: &QlipConfig) {
     println!(
         "  ⚙  Defaults  : quality={} | thumb={} | cookies={}",
         style(&cfg.default_quality).green(),
-        style(cfg.default_thumb_format.as_deref().unwrap_or("png").to_uppercase()).green(),
+        style(
+            cfg.default_thumb_format
+                .as_deref()
+                .unwrap_or("png")
+                .to_uppercase()
+        )
+        .green(),
         style(cfg.default_cookies_browser.as_deref().unwrap_or("none")).yellow()
     );
     println!(
@@ -314,7 +320,9 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
                 }
             }
             2 => {
-                let qualities = vec!["best", "2160p", "1440p", "1080p", "720p", "480p", "360p", "mp3"];
+                let qualities = vec![
+                    "best", "2160p", "1440p", "1080p", "720p", "480p", "360p", "mp3",
+                ];
                 let idx = Select::with_theme(&theme)
                     .with_prompt("Default quality")
                     .items(&qualities)
@@ -390,7 +398,9 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
                     2 => {
                         cfg.ai_provider = Some("groq".to_string());
                         let key: String = Input::with_theme(&theme)
-                            .with_prompt("Groq API key (free at console.groq.com, blank = keep current)")
+                            .with_prompt(
+                                "Groq API key (free at console.groq.com, blank = keep current)",
+                            )
                             .allow_empty(true)
                             .interact_text()?;
                         if !key.trim().is_empty() {
@@ -494,32 +504,65 @@ fn print_prompt_guide() {
     );
     println!("  {} Download a video:", style("🎬").bold());
     println!("     {}", style("download this https://...").green());
-    println!("     {}", style("I want you to download me this https://... in 1080p").green());
+    println!(
+        "     {}",
+        style("I want you to download me this https://... in 1080p").green()
+    );
     println!("     {}", style("give me mp4 of https://... 720p").green());
     println!();
     println!("  {} Download audio (MP3):", style("🎵").bold());
-    println!("     {}", style("grab me the mp3 audio of https://...").green());
+    println!(
+        "     {}",
+        style("grab me the mp3 audio of https://...").green()
+    );
     println!();
     println!("  {} Clip a specific part:", style("✂️ ").bold());
-    println!("     {}", style("clip this stream https://... from 55:30 to 55:40").green());
-    println!("     {}", style("cut between 1:20 and 2:45 https://... fast").green());
+    println!(
+        "     {}",
+        style("clip this stream https://... from 55:30 to 55:40").green()
+    );
+    println!(
+        "     {}",
+        style("cut between 1:20 and 2:45 https://... fast").green()
+    );
     println!();
-    println!("  {} Auto-generate vertical 9:16 Shorts:", style("🤖").bold());
-    println!("     {}", style("give me 20 funny shorts from this stream https://...").green());
-    println!("     {}", style("make 10 viral coding shorts from https://...").green());
+    println!(
+        "  {} Auto-generate vertical 9:16 Shorts:",
+        style("🤖").bold()
+    );
+    println!(
+        "     {}",
+        style("give me 20 funny shorts from this stream https://...").green()
+    );
+    println!(
+        "     {}",
+        style("make 10 viral coding shorts from https://...").green()
+    );
     println!();
-    println!("  {} Compile a long stream (30-50 min, 3-5 chapters):", style("🎞 ").bold());
+    println!(
+        "  {} Compile a long stream (30-50 min, 3-5 chapters):",
+        style("🎞 ").bold()
+    );
     println!("     {}", style("compile this stream https://...").green());
-    println!("     {}", style("give me a compilation video of https://... for 35 min with 5 parts").green());
+    println!(
+        "     {}",
+        style("give me a compilation video of https://... for 35 min with 5 parts").green()
+    );
     println!();
     println!("  {} Record a live stream:", style("🔴").bold());
-    println!("     {}", style("record this live https://... for 5 minutes").green());
+    println!(
+        "     {}",
+        style("record this live https://... for 5 minutes").green()
+    );
     println!();
     println!("  {} Download PNG thumbnail:", style("🖼 ").bold());
     println!("     {}", style("give me thumbnail of https://...").green());
     println!();
     println!("  {} Direct shortcuts:", style("⚡").bold());
-    println!("     {}", style("settings  |  doctor  |  update  |  menu  |  exit").dim());
+    println!(
+        "     {}",
+        style("settings  |  doctor  |  update  |  menu  |  exit").dim()
+    );
     println!(
         "{}",
         style("╰────────────────────────────────────────────────────────────╯").cyan()
@@ -574,7 +617,10 @@ pub fn run_interactive(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> 
                     None => {
                         println!(
                             "{}",
-                            style("  Couldn't spot a URL or command — check the Guide or try again.").yellow()
+                            style(
+                                "  Couldn't spot a URL or command — check the Guide or try again."
+                            )
+                            .yellow()
                         );
                         println!();
                     }
@@ -615,7 +661,12 @@ fn execute_intent(
             cookies_browser,
         } => {
             let ck = cookies_browser.or_else(|| cfg.default_cookies_browser.clone());
-            let info = fetch_info_with_spinner(&url, ck.as_deref(), cfg.default_cookies_file.as_deref(), cfg)?;
+            let info = fetch_info_with_spinner(
+                &url,
+                ck.as_deref(),
+                cfg.default_cookies_file.as_deref(),
+                cfg,
+            )?;
             let dur_label = if info.is_live {
                 style("● LIVE").red().bold().to_string()
             } else if let Some(d) = info.duration_sec {
@@ -628,7 +679,11 @@ fn execute_intent(
                 style("╭─ Media Found ──────────────────────────────────────────────╮").cyan()
             );
             println!("  Title    : {}", style(&info.title).bold());
-            println!("  Platform : {}  |  Uploader: {}", info.platform.label(), info.uploader);
+            println!(
+                "  Platform : {}  |  Uploader: {}",
+                info.platform.label(),
+                info.uploader
+            );
             println!("  Length   : {}", dur_label);
             println!("  Qualities: {}", info.qualities.join(", "));
             println!(
@@ -858,7 +913,9 @@ fn run_visual_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> Resu
                 .allow_empty(true)
                 .interact_text()?;
             let section: String = Input::with_theme(&theme)
-                .with_prompt("⏱  Section only? (optional, e.g. 0:30:00-1:30:00, blank = whole stream)")
+                .with_prompt(
+                    "⏱  Section only? (optional, e.g. 0:30:00-1:30:00, blank = whole stream)",
+                )
                 .allow_empty(true)
                 .interact_text()?;
             let layout_choices = vec![
@@ -915,7 +972,12 @@ fn run_visual_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> Resu
         prompt_cookies_if_instagram(&url, cfg.default_cookies_browser.clone(), &theme)?;
     let mut cookies_file = cfg.default_cookies_file.clone();
     let info = loop {
-        match fetch_info_with_spinner(&url, cookies_browser.as_deref(), cookies_file.as_deref(), cfg) {
+        match fetch_info_with_spinner(
+            &url,
+            cookies_browser.as_deref(),
+            cookies_file.as_deref(),
+            cfg,
+        ) {
             Ok(i) => break i,
             Err(err) => {
                 let msg = format!("{:#}", err);
@@ -970,7 +1032,11 @@ fn run_visual_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -> Resu
         style("╭─ Media Found ──────────────────────────────────────────────╮").cyan()
     );
     println!("  Title    : {}", style(&info.title).bold());
-    println!("  Platform : {}  |  Uploader: {}", info.platform.label(), info.uploader);
+    println!(
+        "  Platform : {}  |  Uploader: {}",
+        info.platform.label(),
+        info.uploader
+    );
     println!("  Length   : {}", dur_label);
     println!("  Qualities: {}", info.qualities.join(", "));
     println!(

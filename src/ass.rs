@@ -154,7 +154,22 @@ fn is_punct_only(s: &str) -> bool {
         && s.chars().all(|c| {
             matches!(
                 c,
-                '.' | ',' | '?' | '!' | ';' | ':' | '—' | '–' | '…' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}'
+                '.' | ','
+                    | '?'
+                    | '!'
+                    | ';'
+                    | ':'
+                    | '—'
+                    | '–'
+                    | '…'
+                    | '"'
+                    | '\''
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
             )
         })
 }
@@ -196,7 +211,11 @@ pub fn sanitize_words(words: &[WordTimestamp]) -> Vec<WordTimestamp> {
 }
 
 pub fn format_ass_time(seconds: f64) -> String {
-    let total = if seconds.is_finite() { seconds.max(0.0) } else { 0.0 };
+    let total = if seconds.is_finite() {
+        seconds.max(0.0)
+    } else {
+        0.0
+    };
     let total_cs = (total * 100.0).round() as u64;
     let cs = total_cs % 100;
     let total_s = total_cs / 100;
@@ -338,7 +357,11 @@ pub fn generate_standard_ass(words: &[WordTimestamp], opts: &KineticAssOptions) 
                     split = k;
                 }
             }
-            format!("{}\\N{}", tokens[..split].join(" "), tokens[split..].join(" "))
+            format!(
+                "{}\\N{}",
+                tokens[..split].join(" "),
+                tokens[split..].join(" ")
+            )
         } else {
             joined
         };
@@ -492,9 +515,27 @@ mod tests {
     #[test]
     fn test_sanitize_merges_floating_punctuation() {
         let words = vec![
-            WordTimestamp { word: "Hello".into(), start: 0.0, end: 0.5, probability: None, segment: None },
-            WordTimestamp { word: ",".into(), start: 0.5, end: 0.6, probability: None, segment: None },
-            WordTimestamp { word: "world".into(), start: 0.6, end: 1.0, probability: None, segment: None },
+            WordTimestamp {
+                word: "Hello".into(),
+                start: 0.0,
+                end: 0.5,
+                probability: None,
+                segment: None,
+            },
+            WordTimestamp {
+                word: ",".into(),
+                start: 0.5,
+                end: 0.6,
+                probability: None,
+                segment: None,
+            },
+            WordTimestamp {
+                word: "world".into(),
+                start: 0.6,
+                end: 1.0,
+                probability: None,
+                segment: None,
+            },
         ];
         let clean = sanitize_words(&words);
         assert_eq!(clean.len(), 2);
@@ -504,8 +545,20 @@ mod tests {
     #[test]
     fn test_hormozi_and_no_scale() {
         let words = vec![
-            WordTimestamp { word: "big".into(), start: 0.0, end: 0.4, probability: None, segment: None },
-            WordTimestamp { word: "win".into(), start: 0.4, end: 0.8, probability: None, segment: None },
+            WordTimestamp {
+                word: "big".into(),
+                start: 0.0,
+                end: 0.4,
+                probability: None,
+                segment: None,
+            },
+            WordTimestamp {
+                word: "win".into(),
+                start: 0.4,
+                end: 0.8,
+                probability: None,
+                segment: None,
+            },
         ];
         let scaled = generate_kinetic_ass(
             &words,
@@ -531,8 +584,20 @@ mod tests {
     #[test]
     fn test_silence_intervals_and_shift() {
         let words = vec![
-            WordTimestamp { word: "hi".into(), start: 0.5, end: 1.0, probability: None, segment: None },
-            WordTimestamp { word: "there".into(), start: 3.0, end: 3.5, probability: None, segment: None },
+            WordTimestamp {
+                word: "hi".into(),
+                start: 0.5,
+                end: 1.0,
+                probability: None,
+                segment: None,
+            },
+            WordTimestamp {
+                word: "there".into(),
+                start: 3.0,
+                end: 3.5,
+                probability: None,
+                segment: None,
+            },
         ];
         let ints = find_speech_intervals(&words, 0.6, 0.1, Some(5.0));
         assert_eq!(ints.len(), 2);

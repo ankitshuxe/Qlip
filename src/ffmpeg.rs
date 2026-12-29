@@ -91,7 +91,10 @@ impl AspectPreset {
 }
 
 fn fmt_t(sec: f64) -> String {
-    format!("{:.3}", sec).trim_end_matches('0').trim_end_matches('.').to_string()
+    format!("{:.3}", sec)
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_string()
 }
 
 /// Escape a filesystem path for use inside an FFmpeg `ass='...'` filtergraph expression.
@@ -142,12 +145,19 @@ pub fn probe_video(ffprobe: &Path, input: &Path) -> Result<VideoMeta> {
         .output()
         .with_context(|| format!("Failed to run ffprobe on {}", input.display()))?;
     if !out.status.success() {
-        bail!("ffprobe failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "ffprobe failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     let doc: ProbeDoc = serde_json::from_slice(&out.stdout).context("Invalid ffprobe JSON")?;
     let streams = doc.streams.unwrap_or_default();
-    let video = streams.iter().find(|s| s.codec_type.as_deref() == Some("video"));
-    let has_audio = streams.iter().any(|s| s.codec_type.as_deref() == Some("audio"));
+    let video = streams
+        .iter()
+        .find(|s| s.codec_type.as_deref() == Some("video"));
+    let has_audio = streams
+        .iter()
+        .any(|s| s.codec_type.as_deref() == Some("audio"));
     let dur_str = video
         .and_then(|v| v.duration.as_deref())
         .or_else(|| doc.format.as_ref().and_then(|f| f.duration.as_deref()))
@@ -173,9 +183,18 @@ fn run_ff(ffmpeg: &Path, args: &[String], label: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn build_reframe_args(input: &Path, output: &Path, aspect: &AspectPreset, mode: &str) -> Vec<String> {
+pub fn build_reframe_args(
+    input: &Path,
+    output: &Path,
+    aspect: &AspectPreset,
+    mode: &str,
+) -> Vec<String> {
     let (tw, th) = (aspect.width, aspect.height);
-    let mut args = vec!["-y".to_string(), "-i".to_string(), input.to_string_lossy().to_string()];
+    let mut args = vec![
+        "-y".to_string(),
+        "-i".to_string(),
+        input.to_string_lossy().to_string(),
+    ];
     match mode.trim().to_lowercase().as_str() {
         "blur" => {
             let filter = format!(
@@ -217,7 +236,13 @@ pub fn build_reframe_args(input: &Path, output: &Path, aspect: &AspectPreset, mo
     args
 }
 
-pub fn reframe_video(ffmpeg: &Path, input: &Path, output: &Path, aspect: &AspectPreset, mode: &str) -> Result<()> {
+pub fn reframe_video(
+    ffmpeg: &Path,
+    input: &Path,
+    output: &Path,
+    aspect: &AspectPreset,
+    mode: &str,
+) -> Result<()> {
     let args = build_reframe_args(input, output, aspect, mode);
     run_ff(ffmpeg, &args, "reframe")
 }
@@ -254,7 +279,13 @@ pub fn burn_subtitles(ffmpeg: &Path, input: &Path, ass_path: &Path, output: &Pat
     res
 }
 
-pub fn build_cut_args(input: &Path, output: &Path, start: f64, duration: f64, reencode: bool) -> Vec<String> {
+pub fn build_cut_args(
+    input: &Path,
+    output: &Path,
+    start: f64,
+    duration: f64,
+    reencode: bool,
+) -> Vec<String> {
     let mut args = vec![
         "-y".to_string(),
         "-ss".to_string(),
@@ -280,13 +311,25 @@ pub fn build_cut_args(input: &Path, output: &Path, start: f64, duration: f64, re
             "192k".into(),
         ]);
     } else {
-        args.extend(["-c".into(), "copy".into(), "-avoid_negative_ts".into(), "make_zero".into()]);
+        args.extend([
+            "-c".into(),
+            "copy".into(),
+            "-avoid_negative_ts".into(),
+            "make_zero".into(),
+        ]);
     }
     args.push(output.to_string_lossy().to_string());
     args
 }
 
-pub fn cut_video(ffmpeg: &Path, input: &Path, output: &Path, start: f64, duration: f64, reencode: bool) -> Result<()> {
+pub fn cut_video(
+    ffmpeg: &Path,
+    input: &Path,
+    output: &Path,
+    start: f64,
+    duration: f64,
+    reencode: bool,
+) -> Result<()> {
     let args = build_cut_args(input, output, start, duration, reencode);
     run_ff(ffmpeg, &args, "cut")
 }
@@ -305,7 +348,13 @@ pub fn build_timeline_splice_args(
     }
     if segments.len() == 1 {
         let s = &segments[0];
-        return Ok(build_cut_args(input, output, s.start, s.end - s.start, true));
+        return Ok(build_cut_args(
+            input,
+            output,
+            s.start,
+            s.end - s.start,
+            true,
+        ));
     }
 
     let mut args = vec!["-y".to_string()];
@@ -334,7 +383,11 @@ pub fn build_timeline_splice_args(
                 }
                 if idx < last {
                     let out_at = ((seg.end - seg.start) - fade).max(0.0);
-                    chain.push(format!("afade=t=out:st={}:d={}", fmt_t(out_at), fmt_t(fade)));
+                    chain.push(format!(
+                        "afade=t=out:st={}:d={}",
+                        fmt_t(out_at),
+                        fmt_t(fade)
+                    ));
                 }
             }
             filters.push(format!("[{idx}:a]{}[a{idx}]", chain.join(",")));
@@ -350,7 +403,12 @@ pub fn build_timeline_splice_args(
         segments.len()
     ));
 
-    args.extend(["-filter_complex".into(), filters.join(";"), "-map".into(), "[v]".into()]);
+    args.extend([
+        "-filter_complex".into(),
+        filters.join(";"),
+        "-map".into(),
+        "[v]".into(),
+    ]);
     if has_audio {
         args.extend(["-map".into(), "[a]".into()]);
     }

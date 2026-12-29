@@ -76,12 +76,14 @@ pub fn auto_target_plan(total_sec: u64) -> (u32, u32) {
     }
 }
 
+type StreamMeta = (Option<String>, String, u64, Vec<(u64, u64, String)>);
+
 fn fetch_meta_with_chapters(
     url: &str,
     cookies_browser: Option<&str>,
     cookies_file: Option<&Path>,
     cfg: &QlipConfig,
-) -> Result<(Option<String>, String, u64, Vec<(u64, u64, String)>)> {
+) -> Result<StreamMeta> {
     let yt_dlp = require_yt_dlp(cfg)?;
     let mut args = vec![
         "--dump-single-json".to_string(),
@@ -105,12 +107,17 @@ fn fetch_meta_with_chapters(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("yt-dlp failed while reading stream metadata:\n{}", stderr.trim());
+        bail!(
+            "yt-dlp failed while reading stream metadata:\n{}",
+            stderr.trim()
+        );
     }
 
-    let raw: RawMeta = serde_json::from_slice(&output.stdout)
-        .context("Failed to parse stream metadata JSON")?;
-    let title = raw.title.unwrap_or_else(|| "Stream Compilation".to_string());
+    let raw: RawMeta =
+        serde_json::from_slice(&output.stdout).context("Failed to parse stream metadata JSON")?;
+    let title = raw
+        .title
+        .unwrap_or_else(|| "Stream Compilation".to_string());
     let duration = raw.duration.unwrap_or(0.0).max(0.0) as u64;
     let chapters = raw
         .chapters
@@ -149,10 +156,7 @@ fn try_cached_transcript_pick(
         return None;
     }
 
-    let clean_vid: String = vid
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect();
+    let clean_vid: String = vid.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     let numeric_vid = clean_vid.trim_start_matches('v');
     if numeric_vid.is_empty() {
         return None;
@@ -226,7 +230,7 @@ fn try_cached_transcript_pick(
 
     let seg_len = ((target_minutes as u64) * 60 / (segments.max(1) as u64)).max(120);
     let mut ranked = blocks.clone();
-    ranked.sort_by(|a, b| b.2.cmp(&a.2));
+    ranked.sort_by_key(|a| std::cmp::Reverse(a.2));
 
     let chosen = pick_top_non_overlapping(&ranked, seg_len, total_sec, segments);
     if chosen.is_empty() {
@@ -241,6 +245,7 @@ fn try_cached_transcript_pick(
 /// Fast audio-energy scan across the whole stream:
 /// Downloads audio-only, measures loudness spikes every 15s using ffmpeg `astats`,
 /// and picks the top `segments` non-overlapping highest-energy windows (never random!).
+#[allow(clippy::too_many_arguments)]
 fn try_audio_energy_pick(
     url: &str,
     title: &str,
@@ -321,10 +326,7 @@ fn try_audio_energy_pick(
     let mut cur_sec: u64 = 0;
     for line in stderr.lines() {
         if let Some(pos) = line.find("pts_time:") {
-            let num = line[pos + 9..]
-                .split_whitespace()
-                .next()
-                .unwrap_or("0");
+            let num = line[pos + 9..].split_whitespace().next().unwrap_or("0");
             if let Ok(t) = num.parse::<f64>() {
                 cur_sec = t.max(0.0) as u64;
             }
@@ -379,7 +381,7 @@ fn try_audio_energy_pick(
         return None;
     }
 
-    windows.sort_by(|a, b| b.2.cmp(&a.2));
+    windows.sort_by_key(|a| std::cmp::Reverse(a.2));
     let chosen = pick_top_non_overlapping(&windows, seg_len, total_sec, segments);
     if chosen.is_empty() {
         return None;
@@ -477,7 +479,7 @@ fn name_segments_with_ai(
                 if items.len() == segs.len() {
                     return Some(
                         segs.iter()
-                            .zip(items.into_iter())
+                            .zip(items)
                             .map(|(orig, ai)| CompileSegment {
                                 start: orig.start,
                                 end: orig.end,
@@ -496,7 +498,11 @@ fn name_segments_with_ai(
 }
 
 /// Deterministic fallback if metadata/audio analysis fails.
-pub fn plan_even_segments(total_sec: u64, target_minutes: u32, segments: u32) -> Vec<CompileSegment> {
+pub fn plan_even_segments(
+    total_sec: u64,
+    target_minutes: u32,
+    segments: u32,
+) -> Vec<CompileSegment> {
     let count = segments.clamp(1, 8) as u64;
     if total_sec == 0 {
         return vec![];
@@ -515,7 +521,9 @@ pub fn plan_even_segments(total_sec: u64, target_minutes: u32, segments: u32) ->
     let pad_start = (total_sec / 50).min(180);
     let pad_end = (total_sec / 50).min(180);
     let usable_start = pad_start;
-    let usable_end = total_sec.saturating_sub(pad_end).max(usable_start + seg_len);
+    let usable_end = total_sec
+        .saturating_sub(pad_end)
+        .max(usable_start + seg_len);
     let span = usable_end.saturating_sub(usable_start);
 
     let step = if count > 1 && span > seg_len {
@@ -542,7 +550,11 @@ pub fn plan_even_segments(total_sec: u64, target_minutes: u32, segments: u32) ->
         out.push(CompileSegment {
             start,
             end,
-            title: labels.get(i as usize).copied().unwrap_or("Highlight").to_string(),
+            title: labels
+                .get(i as usize)
+                .copied()
+                .unwrap_or("Highlight")
+                .to_string(),
         });
     }
     out
@@ -648,14 +660,21 @@ pub fn run_compile(opts: &CompileOptions, cfg: &QlipConfig) -> Result<()> {
         style("╭─ Qlip Stream Compilation Builder ──────────────────────────╮").cyan()
     );
     println!("  Stream  : {}", style(&opts.url).bold());
-    println!("  Quality : {}  |  Save to: {}", style(&opts.quality).green(), opts.output_dir.display());
+    println!(
+        "  Quality : {}  |  Save to: {}",
+        style(&opts.quality).green(),
+        opts.output_dir.display()
+    );
     println!(
         "{}",
         style("╰────────────────────────────────────────────────────────────╯").cyan()
     );
     println!();
 
-    println!("{} Reading stream metadata & chapters...", style("==>").cyan().bold());
+    println!(
+        "{} Reading stream metadata & chapters...",
+        style("==>").cyan().bold()
+    );
     let (video_id, title, duration_sec, chapters) = fetch_meta_with_chapters(
         &opts.url,
         opts.cookies_browser.as_deref(),

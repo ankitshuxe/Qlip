@@ -84,11 +84,11 @@ pub fn pick_cookies_file_dialog() -> Option<PathBuf> {
             return None;
         }
         let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        return if selected.is_empty() {
+        if selected.is_empty() {
             None
         } else {
             Some(PathBuf::from(selected))
-        };
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -102,11 +102,11 @@ pub fn pick_cookies_file_dialog() -> Option<PathBuf> {
             return None;
         }
         let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        return if selected.is_empty() {
+        if selected.is_empty() {
             None
         } else {
             Some(PathBuf::from(selected))
-        };
+        }
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -139,7 +139,10 @@ pub fn pick_cookies_file_dialog() -> Option<PathBuf> {
 }
 
 /// Open a native folder picker dialog (Windows, macOS, Linux). Returns `None` if cancelled or headless.
-pub fn pick_folder_dialog(description: &str, initial_dir: Option<&std::path::Path>) -> Option<PathBuf> {
+pub fn pick_folder_dialog(
+    description: &str,
+    initial_dir: Option<&std::path::Path>,
+) -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         let desc_escaped = description.replace('\'', "''");
@@ -166,11 +169,11 @@ pub fn pick_folder_dialog(description: &str, initial_dir: Option<&std::path::Pat
             return None;
         }
         let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        return if selected.is_empty() {
+        if selected.is_empty() {
             None
         } else {
             Some(PathBuf::from(selected))
-        };
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -178,11 +181,15 @@ pub fn pick_folder_dialog(description: &str, initial_dir: Option<&std::path::Pat
         let desc_escaped = description.replace('"', "\\\"");
         let default_loc = match initial_dir {
             Some(p) if p.exists() => {
-                format!(" default location POSIX file \"{}\"", p.display().to_string().replace('"', "\\\""))
+                format!(
+                    " default location POSIX file \"{}\"",
+                    p.display().to_string().replace('"', "\\\"")
+                )
             }
             _ => String::new(),
         };
-        let script = format!("POSIX path of (choose folder with prompt \"{desc_escaped}\"{default_loc})");
+        let script =
+            format!("POSIX path of (choose folder with prompt \"{desc_escaped}\"{default_loc})");
         let output = std::process::Command::new("osascript")
             .args(["-e", &script])
             .output()
@@ -191,11 +198,11 @@ pub fn pick_folder_dialog(description: &str, initial_dir: Option<&std::path::Pat
             return None;
         }
         let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        return if selected.is_empty() {
+        if selected.is_empty() {
             None
         } else {
             Some(PathBuf::from(selected))
-        };
+        }
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -247,8 +254,8 @@ pub fn default_output_dir() -> PathBuf {
 }
 
 pub fn config_file_path() -> Result<PathBuf> {
-    let proj = ProjectDirs::from("com", "qlip", "qlip")
-        .context("Could not determine config directory")?;
+    let proj =
+        ProjectDirs::from("com", "qlip", "qlip").context("Could not determine config directory")?;
     Ok(proj.config_dir().join("config.toml"))
 }
 
