@@ -149,16 +149,16 @@ enum Commands {
         fast: bool,
     },
 
-    /// Compile a long 2-3+ hour stream into one 30-50 minute highlight video (3-5 long chapters)
+    /// Compile a long stream into a highlight video (auto-scales: 3h->35m, 6h->55m, 8-10h->90m)
     Compile {
         /// Stream or VOD URL (YouTube, Twitch, Kick)
         url: String,
-        /// Target total length in minutes (default: 40)
-        #[arg(short, long, default_value_t = 40)]
-        minutes: u32,
-        /// Number of long chapters/segments (default: 4)
-        #[arg(short, long, default_value_t = 4)]
-        segments: u32,
+        /// Target total length in minutes (omit to auto-scale by stream length)
+        #[arg(short, long)]
+        minutes: Option<u32>,
+        /// Number of long chapters/segments (omit to auto-choose 3-6 chapters)
+        #[arg(short, long)]
+        segments: Option<u32>,
         /// Quality: best, 2160p, 1440p, 1080p, 720p, 480p, 360p
         #[arg(short, long)]
         quality: Option<String>,
@@ -510,8 +510,8 @@ fn main() -> Result<()> {
         }) => {
             let opts = CompileOptions {
                 url,
-                target_minutes: minutes.clamp(5, 180),
-                segments: segments.clamp(1, 8),
+                target_minutes: minutes.map(|m| m.clamp(5, 180)),
+                segments: segments.map(|s| s.clamp(1, 8)),
                 quality: quality.unwrap_or_else(|| cfg.default_quality.clone()),
                 output_dir: output.unwrap_or_else(|| cfg.output_dir.clone()),
                 filename: name,

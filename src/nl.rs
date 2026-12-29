@@ -41,8 +41,8 @@ pub enum Intent {
     },
     Compile {
         url: String,
-        target_minutes: u32,
-        segments: u32,
+        target_minutes: Option<u32>,
+        segments: Option<u32>,
         quality: Option<String>,
         cookies_browser: Option<String>,
         output_dir: Option<PathBuf>,
@@ -146,10 +146,14 @@ impl Intent {
                 output_dir,
                 ..
             } => {
-                let mut parts = vec![
-                    format!("Stream Compilation (~{} min)", target_minutes),
-                    format!("{} chapters", segments),
-                ];
+                let len_label = match target_minutes {
+                    Some(m) => format!("~{} min", m),
+                    None => "auto length (3h->35m, 6h->55m, 8-10h->90m)".to_string(),
+                };
+                let mut parts = vec![format!("Stream Compilation ({})", len_label)];
+                if let Some(s) = segments {
+                    parts.push(format!("{} chapters", s));
+                }
                 if let Some(q) = quality {
                     parts.push(q.clone());
                 }
@@ -519,15 +523,13 @@ pub fn parse_prompt(raw: &str) -> Option<Intent> {
         ],
     );
     if is_compile {
-        let target_minutes = duration
-            .map(|d| (d.as_secs() / 60).clamp(5, 180) as u32)
-            .unwrap_or(40);
+        let target_minutes = duration.map(|d| (d.as_secs() / 60).clamp(5, 180) as u32);
         let words: Vec<String> = lower
             .split_whitespace()
             .map(|w| w.trim_matches(|c: char| matches!(c, ',' | '.' | ';' | '!' | '?')))
             .map(|w| w.to_string())
             .collect();
-        let mut segments: u32 = 4;
+        let mut segments: Option<u32> = None;
         for i in 0..words.len() {
             if let Ok(n) = words[i].parse::<u32>() {
                 if (1..=8).contains(&n) {
@@ -538,7 +540,7 @@ pub fn parse_prompt(raw: &str) -> Option<Intent> {
                             "part" | "parts" | "segment" | "segments" | "chapter" | "chapters" | "section" | "sections" | "cut" | "cuts"
                         )
                     }) {
-                        segments = n;
+                        segments = Some(n);
                         break;
                     }
                 }
