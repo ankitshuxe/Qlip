@@ -248,6 +248,20 @@ pub fn print_settings(cfg: &QlipConfig) -> Result<()> {
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "none".to_string())
     );
+    let ai_key_status = match cfg.ai_api_key.as_deref().filter(|k| !k.trim().is_empty()) {
+        Some(_) => "saved (hidden)",
+        None => "none (using free fallback)",
+    };
+    println!(
+        "  AI model picker : {} | key: {}{}",
+        cfg.ai_provider.as_deref().unwrap_or("auto"),
+        ai_key_status,
+        cfg.ai_model
+            .as_deref()
+            .filter(|m| !m.trim().is_empty())
+            .map(|m| format!(" | model: {}", m))
+            .unwrap_or_default()
+    );
     println!(
         "{}",
         style("╰────────────────────────────────────────────────────────────╯").cyan()
@@ -269,6 +283,7 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
             "🖼  Change default thumbnail format (PNG / JPG / WebP / best)",
             "🍪 Change default browser cookies (firefox / none / ...)",
             "📄 Set cookies.txt file (best for Chrome/Edge on Windows)",
+            "🤖 AI Model & Custom API Key (for Auto-Shorts)",
             "🩺 Check setup (yt-dlp, ffmpeg, ffprobe)",
             "🔄 Update yt-dlp",
             "♻  Reset all settings to defaults",
@@ -351,15 +366,107 @@ pub fn run_settings_menu(cfg: &mut QlipConfig, run_doctor_fn: fn(&QlipConfig)) -
                 }
             }
             6 => {
+                let providers = vec![
+                    "auto (saved key -> env vars -> free Pollinations.ai)",
+                    "pollinations (100% free, no API key needed)",
+                    "groq (free tier — fast Llama 3.3 70B)",
+                    "gemini (free tier — Google Gemini 2.0 Flash)",
+                    "openrouter (free & paid models)",
+                    "custom (any OpenAI-compatible API URL)",
+                    "Clear saved API key",
+                ];
+                let idx = Select::with_theme(&theme)
+                    .with_prompt("AI provider for Auto-Shorts moment picking")
+                    .items(&providers)
+                    .default(0)
+                    .interact()?;
+                match idx {
+                    0 => cfg.ai_provider = Some("auto".to_string()),
+                    1 => {
+                        cfg.ai_provider = Some("pollinations".to_string());
+                        cfg.ai_api_key = None;
+                    }
+                    2 => {
+                        cfg.ai_provider = Some("groq".to_string());
+                        let key: String = Input::with_theme(&theme)
+                            .with_prompt("Groq API key (free at console.groq.com, blank = keep current)")
+                            .allow_empty(true)
+                            .interact_text()?;
+                        if !key.trim().is_empty() {
+                            cfg.ai_api_key = Some(key.trim().to_string());
+                        }
+                    }
+                    3 => {
+                        cfg.ai_provider = Some("gemini".to_string());
+                        let key: String = Input::with_theme(&theme)
+                            .with_prompt("Gemini API key (free at aistudio.google.com, blank = keep current)")
+                            .allow_empty(true)
+                            .interact_text()?;
+                        if !key.trim().is_empty() {
+                            cfg.ai_api_key = Some(key.trim().to_string());
+                        }
+                    }
+                    4 => {
+                        cfg.ai_provider = Some("openrouter".to_string());
+                        let key: String = Input::with_theme(&theme)
+                            .with_prompt("OpenRouter API key (blank = keep current)")
+                            .allow_empty(true)
+                            .interact_text()?;
+                        if !key.trim().is_empty() {
+                            cfg.ai_api_key = Some(key.trim().to_string());
+                        }
+                        let model: String = Input::with_theme(&theme)
+                            .with_prompt("Model (blank = meta-llama/llama-3.3-70b-instruct:free)")
+                            .allow_empty(true)
+                            .interact_text()?;
+                        if !model.trim().is_empty() {
+                            cfg.ai_model = Some(model.trim().to_string());
+                        }
+                    }
+                    5 => {
+                        cfg.ai_provider = Some("custom".to_string());
+                        let url: String = Input::with_theme(&theme)
+                            .with_prompt("OpenAI-compatible chat/completions URL")
+                            .interact_text()?;
+                        if !url.trim().is_empty() {
+                            cfg.ai_base_url = Some(url.trim().to_string());
+                        }
+                        let model: String = Input::with_theme(&theme)
+                            .with_prompt("Model name (e.g. gpt-4o-mini)")
+                            .interact_text()?;
+                        if !model.trim().is_empty() {
+                            cfg.ai_model = Some(model.trim().to_string());
+                        }
+                        let key: String = Input::with_theme(&theme)
+                            .with_prompt("API key (blank if none)")
+                            .allow_empty(true)
+                            .interact_text()?;
+                        cfg.ai_api_key = if key.trim().is_empty() {
+                            None
+                        } else {
+                            Some(key.trim().to_string())
+                        };
+                    }
+                    6 => {
+                        cfg.ai_api_key = None;
+                        cfg.ai_base_url = None;
+                        cfg.ai_model = None;
+                        cfg.ai_provider = Some("auto".to_string());
+                    }
+                    _ => {}
+                }
+                changed = true;
+            }
+            7 => {
                 println!();
                 run_doctor_fn(cfg);
             }
-            7 => {
+            8 => {
                 let yt_dlp = require_yt_dlp(cfg)?;
                 println!("{} Updating yt-dlp...", style("==>").cyan().bold());
                 let _ = Command::new(&yt_dlp).arg("-U").status()?;
             }
-            8 => {
+            9 => {
                 *cfg = QlipConfig::default();
                 changed = true;
             }

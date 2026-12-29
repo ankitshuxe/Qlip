@@ -15,6 +15,14 @@ pub struct QlipConfig {
     pub default_cookies_file: Option<PathBuf>,
     #[serde(default)]
     pub default_thumb_format: Option<String>,
+    #[serde(default)]
+    pub ai_provider: Option<String>,
+    #[serde(default)]
+    pub ai_api_key: Option<String>,
+    #[serde(default)]
+    pub ai_base_url: Option<String>,
+    #[serde(default)]
+    pub ai_model: Option<String>,
     pub yt_dlp_path: Option<String>,
     pub ffmpeg_path: Option<String>,
 }
@@ -37,6 +45,10 @@ impl Default for QlipConfig {
             default_cookies_browser: None,
             default_cookies_file: None,
             default_thumb_format: Some("png".to_string()),
+            ai_provider: Some("auto".to_string()),
+            ai_api_key: None,
+            ai_base_url: None,
+            ai_model: None,
             yt_dlp_path: None,
             ffmpeg_path: None,
         }

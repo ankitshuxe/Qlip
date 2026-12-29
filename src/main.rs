@@ -177,6 +177,18 @@ enum Commands {
         /// Set default thumbnail format (best, png, jpg, webp)
         #[arg(long, value_enum)]
         thumb_format: Option<ThumbFormat>,
+        /// Set AI provider for Auto-Shorts (auto, pollinations, groq, gemini, openrouter, custom)
+        #[arg(long)]
+        ai_provider: Option<String>,
+        /// Set custom AI API key for Auto-Shorts (use "none" to clear)
+        #[arg(long)]
+        ai_key: Option<String>,
+        /// Set custom AI model name for Auto-Shorts
+        #[arg(long)]
+        ai_model: Option<String>,
+        /// Set custom OpenAI-compatible API URL for Auto-Shorts
+        #[arg(long)]
+        ai_base_url: Option<String>,
         /// Reset all settings to defaults
         #[arg(long)]
         reset: bool,
@@ -467,6 +479,10 @@ fn main() -> Result<()> {
             cookies,
             cookies_file,
             thumb_format,
+            ai_provider,
+            ai_key,
+            ai_model,
+            ai_base_url,
             reset,
         }) => {
             let any_flag = show
@@ -478,6 +494,10 @@ fn main() -> Result<()> {
                 || cookies.is_some()
                 || cookies_file.is_some()
                 || thumb_format.is_some()
+                || ai_provider.is_some()
+                || ai_key.is_some()
+                || ai_model.is_some()
+                || ai_base_url.is_some()
                 || reset;
 
             if !any_flag {
@@ -530,6 +550,34 @@ fn main() -> Result<()> {
             }
             if let Some(tf) = thumb_format {
                 cfg.default_thumb_format = Some(tf.as_str().to_string());
+                changed = true;
+            }
+            if let Some(p) = ai_provider {
+                cfg.ai_provider = Some(p);
+                changed = true;
+            }
+            if let Some(k) = ai_key {
+                cfg.ai_api_key = if k.eq_ignore_ascii_case("none") {
+                    None
+                } else {
+                    Some(k)
+                };
+                changed = true;
+            }
+            if let Some(m) = ai_model {
+                cfg.ai_model = if m.eq_ignore_ascii_case("none") {
+                    None
+                } else {
+                    Some(m)
+                };
+                changed = true;
+            }
+            if let Some(u) = ai_base_url {
+                cfg.ai_base_url = if u.eq_ignore_ascii_case("none") {
+                    None
+                } else {
+                    Some(u)
+                };
                 changed = true;
             }
             if changed {

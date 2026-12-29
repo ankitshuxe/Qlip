@@ -1,8 +1,11 @@
 use crate::config::QlipConfig;
 use anyhow::{bail, Context, Result};
 use console::style;
+use serde_json::{json, Value};
 use std::env;
-use std::path::PathBuf;
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone)]
@@ -15,6 +18,330 @@ pub struct ShortsOptions {
     pub section: Option<String>,
     pub cookies_browser: Option<String>,
     pub fast: bool,
+}
+
+#[derive(Debug, Clone)]
+struct AiEndpoint {
+    name: &'static str,
+    url: String,
+    model: String,
+    api_key: Option<String>,
+}
+
+/// Resolve the AI provider chain: user's saved key/provider -> env vars -> free no-key fallback.
+fn resolve_ai_chain(cfg: &QlipConfig) -> Vec<AiEndpoint> {
+    let mut chain = Vec::new();
+    let pref = cfg
+        .ai_provider
+        .as_deref()
+        .unwrap_or("auto")
+        .trim()
+        .to_lowercase();
+    let custom_key = cfg.ai_api_key.as_deref().filter(|k| !k.trim().is_empty());
+    let custom_model = cfg.ai_model.as_deref().filter(|m| !m.trim().is_empty());
+    let custom_url = cfg.ai_base_url.as_deref().filter(|u| !u.trim().is_empty());
+
+    // 1. Explicit user-configured provider
+    match pref.as_str() {
+        "custom" => {
+            if let Some(url) = custom_url {
+                chain.push(AiEndpoint {
+                    name: "Custom API",
+                    url: url.to_string(),
+                    model: custom_model.unwrap_or("gpt-4o-mini").to_string(),
+                    api_key: custom_key.map(|s| s.to_string()),
+                });
+            }
+        }
+        "groq" => {
+            let key = custom_key
+                .map(|s| s.to_string())
+                .or_else(|| env::var("GROQ_API_KEY").ok());
+            if let Some(k) = key {
+                chain.push(AiEndpoint {
+                    name: "Groq",
+                    url: "https://api.groq.com/openai/v1/chat/completions".into(),
+                    model: custom_model.unwrap_or("llama-3.3-70b-versatile").to_string(),
+                    api_key: Some(k),
+                });
+            }
+        }
+        "gemini" => {
+            let key = custom_key
+                .map(|s| s.to_string())
+                .or_else(|| env::var("GEMINI_API_KEY").ok());
+            if let Some(k) = key {
+                chain.push(AiEndpoint {
+                    name: "Google Gemini",
+                    url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions".into(),
+                    model: custom_model.unwrap_or("gemini-2.0-flash").to_string(),
+                    api_key: Some(k),
+                });
+            }
+        }
+        "openrouter" => {
+            let key = custom_key
+                .map(|s| s.to_string())
+                .or_else(|| env::var("OPENROUTER_API_KEY").ok());
+            if let Some(k) = key {
+                chain.push(AiEndpoint {
+                    name: "OpenRouter",
+                    url: "https://openrouter.ai/api/v1/chat/completions".into(),
+                    model: custom_model
+                        .unwrap_or("meta-llama/llama-3.3-70b-instruct:free")
+                        .to_string(),
+                    api_key: Some(k),
+                });
+            }
+        }
+        _ => {
+            // Auto mode: check env vars for free-tier APIs first.
+            if let Some(k) = custom_key {
+                let url = custom_url
+                    .unwrap_or("https://api.groq.com/openai/v1/chat/completions")
+                    .to_string();
+                let model = custom_model.unwrap_or("llama-3.3-70b-versatile").to_string();
+                chain.push(AiEndpoint {
+                    name: "Saved API Key",
+                    url,
+                    model,
+                    api_key: Some(k.to_string()),
+                });
+            }
+            if let Ok(k) = env::var("GROQ_API_KEY") {
+                if !k.trim().is_empty() {
+                    chain.push(AiEndpoint {
+                        name: "Groq",
+                        url: "https://api.groq.com/openai/v1/chat/completions".into(),
+                        model: "llama-3.3-70b-versatile".into(),
+                        api_key: Some(k),
+                    });
+                }
+            }
+            if let Ok(k) = env::var("GEMINI_API_KEY") {
+                if !k.trim().is_empty() {
+                    chain.push(AiEndpoint {
+                        name: "Google Gemini",
+                        url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions".into(),
+                        model: "gemini-2.0-flash".into(),
+                        api_key: Some(k),
+                    });
+                }
+            }
+            if let Ok(k) = env::var("OPENROUTER_API_KEY") {
+                if !k.trim().is_empty() {
+                    chain.push(AiEndpoint {
+                        name: "OpenRouter",
+                        url: "https://openrouter.ai/api/v1/chat/completions".into(),
+                        model: "meta-llama/llama-3.3-70b-instruct:free".into(),
+                        api_key: Some(k),
+                    });
+                }
+            }
+        }
+    }
+
+    // Always append free zero-API-key fallback (Pollinations.ai OpenAI-compatible endpoint).
+    chain.push(AiEndpoint {
+        name: "Pollinations.ai (free, no key)",
+        url: "https://text.pollinations.ai/openai".into(),
+        model: if pref == "pollinations" {
+            custom_model.unwrap_or("openai").to_string()
+        } else {
+            "openai".into()
+        },
+        api_key: None,
+    });
+
+    chain
+}
+
+/// Extract a clean JSON array `[...]` from an LLM response (strips markdown fences if present).
+pub fn extract_json_array(raw: &str) -> Option<String> {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```JSON")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+
+    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+        if v.is_array() {
+            return Some(trimmed.to_string());
+        }
+    }
+
+    let start = trimmed.find('[')?;
+    let end = trimmed.rfind(']')?;
+    if end > start {
+        let slice = &trimmed[start..=end];
+        if let Ok(v) = serde_json::from_str::<Value>(slice) {
+            if v.is_array() {
+                return Some(slice.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Parse `(prompt_path, answer_path)` pairs printed by streamclips agent mode.
+pub fn parse_prompt_pairs(output: &str) -> Vec<(PathBuf, PathBuf)> {
+    let mut pairs = Vec::new();
+    let lines: Vec<&str> = output.lines().collect();
+    for i in 0..lines.len() {
+        let line = lines[i].trim();
+        if line.ends_with(".prompt.txt") {
+            let prompt_path = PathBuf::from(line);
+            if i + 1 < lines.len() {
+                let next = lines[i + 1].trim();
+                if let Some(ans) = next.strip_prefix("->") {
+                    let ans_path = PathBuf::from(ans.trim());
+                    if ans_path.to_string_lossy().ends_with(".answer.json") {
+                        pairs.push((prompt_path, ans_path));
+                    }
+                }
+            }
+        }
+    }
+    pairs
+}
+
+fn call_openai_compatible(endpoint: &AiEndpoint, prompt_text: &str) -> Result<String> {
+    let payload = json!({
+        "model": endpoint.model,
+        "messages": [
+            {
+                "role": "system",
+                "content": "You are an expert short-form video editor. Reply with ONLY a valid JSON array matching the requested schema. No markdown fences, no commentary."
+            },
+            {
+                "role": "user",
+                "content": prompt_text
+            }
+        ],
+        "temperature": 0.4
+    });
+
+    let tmp_req = env::temp_dir().join(format!("qlip_ai_req_{}.json", std::process::id()));
+    let tmp_res = env::temp_dir().join(format!("qlip_ai_res_{}.json", std::process::id()));
+    fs::write(&tmp_req, payload.to_string())?;
+
+    let mut cmd = Command::new("curl.exe");
+    cmd.args([
+        "-sS",
+        "--max-time",
+        "90",
+        "-X",
+        "POST",
+        &endpoint.url,
+        "-H",
+        "Content-Type: application/json",
+    ]);
+    if let Some(ref key) = endpoint.api_key {
+        cmd.args(["-H", &format!("Authorization: Bearer {}", key.trim())]);
+    }
+    cmd.args([
+        "--data-binary",
+        &format!("@{}", tmp_req.to_string_lossy()),
+        "-o",
+        &tmp_res.to_string_lossy(),
+    ]);
+
+    let status = cmd.status().context("Failed to execute curl.exe for AI request")?;
+    let _ = fs::remove_file(&tmp_req);
+
+    if !status.success() {
+        let _ = fs::remove_file(&tmp_res);
+        bail!("HTTP request failed for {}", endpoint.name);
+    }
+
+    let body = fs::read_to_string(&tmp_res).unwrap_or_default();
+    let _ = fs::remove_file(&tmp_res);
+
+    let parsed: Value = serde_json::from_str(&body)
+        .with_context(|| format!("Invalid JSON from {}", endpoint.name))?;
+
+    if let Some(err_msg) = parsed
+        .pointer("/error/message")
+        .and_then(|v| v.as_str())
+    {
+        bail!("{} API error: {}", endpoint.name, err_msg);
+    }
+
+    let content = parsed
+        .pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .context("Missing message content in AI response")?;
+
+    extract_json_array(content)
+        .with_context(|| format!("{} did not return a valid JSON array", endpoint.name))
+}
+
+fn auto_answer_prompts(pairs: &[(PathBuf, PathBuf)], cfg: &QlipConfig) -> usize {
+    let chain = resolve_ai_chain(cfg);
+    if chain.is_empty() {
+        return 0;
+    }
+
+    println!(
+        "{} Auto-picking best moments using {} (with free fallbacks)...",
+        style("🤖").bold(),
+        style(chain[0].name).green().bold()
+    );
+
+    let mut answered = 0usize;
+    for (idx, (prompt_path, answer_path)) in pairs.iter().enumerate() {
+        if answer_path.is_file() {
+            continue;
+        }
+        let prompt_text = match fs::read_to_string(prompt_path) {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+
+        let mut ok = false;
+        for ep in &chain {
+            match call_openai_compatible(ep, &prompt_text) {
+                Ok(json_arr) => {
+                    if let Some(parent) = answer_path.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    if fs::write(answer_path, format!("{}\n", json_arr)).is_ok() {
+                        answered += 1;
+                        ok = true;
+                        println!(
+                            "  {} Part {}/{} picked by {}",
+                            style("✓").green().bold(),
+                            idx + 1,
+                            pairs.len(),
+                            ep.name
+                        );
+                        break;
+                    }
+                }
+                Err(e) => {
+                    eprintln!(
+                        "  {} {} failed on part {}: {} — trying next...",
+                        style("!").yellow().bold(),
+                        ep.name,
+                        idx + 1,
+                        e
+                    );
+                }
+            }
+        }
+        if !ok {
+            // Write empty array only if all providers failed? Better to leave unanswered so user can retry.
+            eprintln!(
+                "  {} Could not auto-pick part {}/{}. Add a free Groq/Gemini key in `qlip settings`.",
+                style("✗").red().bold(),
+                idx + 1,
+                pairs.len()
+            );
+        }
+    }
+    answered
 }
 
 /// Locate the local `streamclips.py` script bundled with the Stream Clips skill.
@@ -55,7 +382,7 @@ fn find_python() -> Option<&'static str> {
     None
 }
 
-pub fn build_shorts_args(script: &PathBuf, opts: &ShortsOptions) -> Vec<String> {
+pub fn build_shorts_args(script: &Path, opts: &ShortsOptions) -> Vec<String> {
     let mut args = vec![
         script.to_string_lossy().to_string(),
         "clip".to_string(),
@@ -90,6 +417,26 @@ pub fn build_shorts_args(script: &PathBuf, opts: &ShortsOptions) -> Vec<String> 
     args
 }
 
+fn run_streamclips_once(python: &str, args: &[String]) -> Result<(Option<i32>, String)> {
+    let mut child = Command::new(python)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .with_context(|| format!("Failed to run {}", python))?;
+
+    let stdout = child.stdout.take().expect("stdout piped");
+    let reader = BufReader::new(stdout);
+    let mut captured = String::new();
+    for line in reader.lines().map_while(Result::ok) {
+        println!("{}", line);
+        captured.push_str(&line);
+        captured.push('\n');
+    }
+    let status = child.wait()?;
+    Ok((status.code(), captured))
+}
+
 pub fn run_shorts_clipper(opts: &ShortsOptions, cfg: &QlipConfig) -> Result<()> {
     let script = find_streamclips_script().context(
         "Could not find `streamclips.py`.\n\
@@ -105,22 +452,26 @@ pub fn run_shorts_clipper(opts: &ShortsOptions, cfg: &QlipConfig) -> Result<()> 
         effective_opts.cookies_browser = cfg.default_cookies_browser.clone();
     }
 
+    let ai_chain = resolve_ai_chain(cfg);
+    let ai_label = ai_chain.first().map(|e| e.name).unwrap_or("none");
+
     println!(
         "{}",
-        style("╭─ Qlip Auto-Shorts Clipper (9:16) ──────────────────────────╮").cyan()
+        style("╭─ Qlip Auto-Shorts Clipper (9:16 • Helvetica) ──────────────╮").cyan()
     );
-    println!("  Stream  : {}", style(&effective_opts.url).bold());
+    println!("  Stream   : {}", style(&effective_opts.url).bold());
     println!(
-        "  Topic   : {}  |  Target: {} Shorts  |  Layout: {}",
+        "  Topic    : {}  |  Target: {} Shorts  |  Layout: {}",
         style(&effective_opts.topic).green(),
         style(effective_opts.clips).green(),
         style(&effective_opts.layout).green()
     );
+    println!("  AI Picker: {}", style(ai_label).cyan());
     if let Some(ref f) = effective_opts.focus {
-        println!("  Focus   : {}", f);
+        println!("  Focus    : {}", f);
     }
     if let Some(ref s) = effective_opts.section {
-        println!("  Section : {}", s);
+        println!("  Section  : {}", s);
     }
     println!(
         "{}",
@@ -129,33 +480,64 @@ pub fn run_shorts_clipper(opts: &ShortsOptions, cfg: &QlipConfig) -> Result<()> 
     println!();
 
     let args = build_shorts_args(&script, &effective_opts);
-    let status = Command::new(python)
-        .args(&args)
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-        .with_context(|| format!("Failed to run {} {}", python, script.display()))?;
+    let (code, output) = run_streamclips_once(python, &args)?;
 
-    match status.code() {
+    match code {
         Some(0) => {
-            println!();
+            // Check if streamclips actually printed agent prompt pairs despite exit 0.
+            let pairs = parse_prompt_pairs(&output);
+            if !pairs.is_empty() {
+                let answered = auto_answer_prompts(&pairs, cfg);
+                if answered > 0 {
+                    println!(
+                        "{} All moments picked! Rendering vertical 9:16 Shorts now...",
+                        style("==>").cyan().bold()
+                    );
+                    let (code2, _) = run_streamclips_once(python, &args)?;
+                    if code2 == Some(0) {
+                        println!(
+                            "\n{} Auto-Shorts finished! Check the output folder and `POSTING.md`.",
+                            style("✓").green().bold()
+                        );
+                        return Ok(());
+                    }
+                    bail!("streamclips exited with code {:?}", code2);
+                }
+            }
             println!(
-                "{} Auto-Shorts finished! Check the output folder and `POSTING.md` for captions.",
+                "\n{} Auto-Shorts finished! Check the output folder and `POSTING.md` for captions.",
                 style("✓").green().bold()
             );
             Ok(())
         }
         Some(3) => {
+            let pairs = parse_prompt_pairs(&output);
+            if !pairs.is_empty() {
+                let answered = auto_answer_prompts(&pairs, cfg);
+                if answered > 0 {
+                    println!(
+                        "{} Rendering vertical 9:16 Shorts now...",
+                        style("==>").cyan().bold()
+                    );
+                    let (code2, _) = run_streamclips_once(python, &args)?;
+                    if code2 == Some(0) {
+                        println!(
+                            "\n{} Auto-Shorts finished! Check the output folder and `POSTING.md`.",
+                            style("✓").green().bold()
+                        );
+                        return Ok(());
+                    }
+                    bail!("streamclips exited with code {:?}", code2);
+                }
+            }
             println!();
             println!(
                 "{}",
-                style("╭─ AI Moment Selection Ready ────────────────────────────────╮").yellow()
+                style("╭─ AI Key Needed (or Free Provider Busy) ──────────────────╮").yellow()
             );
-            println!("  Transcripts & audio spikes are ready! Because no standalone");
-            println!("  AI CLI (claude/codex/gemini/opencode) was found, answer the");
-            println!("  generated `part_*.prompt.txt` files and re-run the same");
-            println!("  command (or ask your AI agent to run stream-clips).");
+            println!("  Transcripts are ready & cached! Add a free API key once:");
+            println!("    qlip settings  →  🤖 AI Model & Custom API Key");
+            println!("  Supports Groq (free), Gemini (free), OpenRouter & Custom.");
             println!(
                 "{}",
                 style("╰────────────────────────────────────────────────────────────╯").yellow()
@@ -190,5 +572,21 @@ mod tests {
         assert!(args.contains(&"stack".to_string()));
         assert!(args.contains(&"--focus".to_string()));
         assert!(args.contains(&"--fast".to_string()));
+    }
+
+    #[test]
+    fn test_extract_json_array_with_fence() {
+        let raw = "```json\n[{\"start\": 1.0, \"end\": 20.0, \"score\": 80}]\n```";
+        let got = extract_json_array(raw).unwrap();
+        assert!(got.starts_with('[') && got.ends_with(']'));
+    }
+
+    #[test]
+    fn test_parse_prompt_pairs() {
+        let txt = "  C:\\cache\\part_000000.prompt.txt\n    -> C:\\cache\\part_000000.answer.json\n";
+        let pairs = parse_prompt_pairs(txt);
+        assert_eq!(pairs.len(), 1);
+        assert!(pairs[0].0.to_string_lossy().ends_with("part_000000.prompt.txt"));
+        assert!(pairs[0].1.to_string_lossy().ends_with("part_000000.answer.json"));
     }
 }
