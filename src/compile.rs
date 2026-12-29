@@ -149,8 +149,12 @@ fn try_cached_transcript_pick(
         return None;
     }
 
-    let clean_vid: String = vid.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    if clean_vid.is_empty() {
+    let clean_vid: String = vid
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let numeric_vid = clean_vid.trim_start_matches('v');
+    if numeric_vid.is_empty() {
         return None;
     }
 
@@ -158,7 +162,7 @@ fn try_cached_transcript_pick(
     if let Ok(entries) = fs::read_dir(&cache_root) {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().to_lowercase();
-            if name.contains(&clean_vid.to_lowercase()) {
+            if name.contains(&numeric_vid.to_lowercase()) {
                 let picks = e.path().join("picks");
                 if picks.is_dir() {
                     matched_picks_dir = Some(picks);
@@ -188,13 +192,19 @@ fn try_cached_transcript_pick(
                 Ok(t) => t,
                 Err(_) => continue,
             };
-            let vol_spikes = text.matches("<<VOLUME +").count();
-            let chat_spikes = text.matches("<<CHAT ").count();
+            let vol_spikes = text
+                .lines()
+                .filter(|l| l.starts_with('[') && l.contains("<<VOLUME +"))
+                .count();
+            let chat_spikes = text
+                .lines()
+                .filter(|l| l.starts_with('[') && l.contains("<<CHAT "))
+                .count();
             let score = vol_spikes * 3 + chat_spikes * 6;
-            // Keep a short snippet of the loudest line for context
+            // Keep a short snippet of the loudest actual transcript line (must start with `[`).
             let snippet = text
                 .lines()
-                .find(|l| l.contains("<<VOLUME +") || l.contains("<<CHAT "))
+                .find(|l| l.starts_with('[') && (l.contains("<<VOLUME +") || l.contains("<<CHAT ")))
                 .map(|l| l.chars().take(120).collect::<String>())
                 .unwrap_or_else(|| "High-energy moment".to_string());
             let end_sec = (start_sec + 600).min(total_sec);
